@@ -1,0 +1,105 @@
+// Writes a UFO 3 source as a map of relative file path to file contents.
+// The UFO keeps overlapping parts as separate contours. fontmake removes the
+// overlaps when it compiles release fonts, and Glyphs or Fontra can open it as is.
+
+import type { Contour } from './geometry.ts';
+import { type FontSource, type GlyphSource, postScriptName } from './font.ts';
+
+export type FileMap = Record<string, string>;
+
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const PLIST_HEAD =
+  '<?xml version="1.0" encoding="UTF-8"?>\n' +
+  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
+  '<plist version="1.0">\n';
+
+type PlistValue = string | number | boolean | PlistValue[] | { [k: string]: PlistValue };
+
+function plistValue(v: PlistValue, indent: string): string {
+  if (typeof v === 'string') return `${indent}<string>${esc(v)}</string>\n`;
+  if (typeof v === 'boolean') return `${indent}<${v}/>\n`;
+  if (typeof v === 'number') return Number.isInteger(v) ? `${indent}<integer>${v}</integer>\n` : `${indent}<real>${v}</real>\n`;
+  if (Array.isArray(v)) return `${indent}<array>\n${v.map((x) => plistValue(x, indent + '  ')).join('')}${indent}</array>\n`;
+  const keys = Object.keys(v);
+  return `${indent}<dict>\n${keys.map((k) => `${indent}  <key>${esc(k)}</key>\n${plistValue(v[k], indent + '  ')}`).join('')}${indent}</dict>\n`;
+}
+
+export const plist = (v: PlistValue) => PLIST_HEAD + plistValue(v, '') + '</plist>\n';
+
+/**
+ * Glyph name to .glif file name, following the UFO 3 user name to file name rules
+ * for the names this app produces: capitals get an underscore after them, a leading
+ * period becomes an underscore, and illegal characters become underscores.
+ */
+export function glifFileName(name: string): string {
+  let out = '';
+  for (const ch of name) {
+    if (/[\x00-\x1f\x7f"*+/:<>?[\\\]|]/.test(ch)) out += '_';
+    else out += ch;
+    if (ch >= 'A' && ch <= 'Z') out += '_';
+  }
+  if (out.startsWith('.')) out = '_' + out.slice(1);
+  return out + '.glif';
+}
+
+const r = (n: number) => Math.round(n);
+
+function glifContour(c: Contour): string {
+  // The last segment ends on the start point, so that segment's end stands for it.
+  let s = '      <contour>\n';
+  for (const seg of c.segs) {
+    if (seg.kind === 'line') {
+      s += `        <point x="${r(seg.to.x)}" y="${r(seg.to.y)}" type="line"/>\n`;
+    } else {
+      s += `        <point x="${r(seg.c1.x)}" y="${r(seg.c1.y)}"/>\n`;
+      s += `        <point x="${r(seg.c2.x)}" y="${r(seg.c2.y)}"/>\n`;
+      s += `        <point x="${r(seg.to.x)}" y="${r(seg.to.y)}" type="curve"/>\n`;
+    }
+  }
+  return s + '      </contour>\n';
+}
+
+export function glif(g: GlyphSource): string {
+  let s = `<?xml version="1.0" encoding="UTF-8"?>\n<glyph name="${esc(g.name)}" format="2">\n`;
+  s += `  <advance width="${r(g.advance)}"/>\n`;
+  for (const u of g.unicodes) s += `  <unicode hex="${u.toString(16).toUpperCase().padStart(4, '0')}"/>\n`;
+  s += '  <outline>\n' + g.contours.map(glifContour).join('') + '  </outline>\n</glyph>\n';
+  return s;
+}
+
+/** All files of the UFO, keyed by path relative to the .ufo folder. */
+export function writeUfo(src: FontSource): FileMap {
+  const [major, minor] = src.version.split('.').map((x) => parseInt(x, 10));
+  const files: FileMap = {};
+  files['metainfo.plist'] = plist({ creator: 'com.cameronnayeri.sanstypefacebuilder', formatVersion: 3 });
+  files['fontinfo.plist'] = plist({
+    familyName: src.familyName,
+    styleName: src.styleName,
+    styleMapFamilyName: src.familyName,
+    styleMapStyleName: 'regular',
+    versionMajor: major || 0,
+    versionMinor: minor || 0,
+    unitsPerEm: src.upm,
+    xHeight: src.xHeight,
+    capHeight: src.capHeight,
+    ascender: src.ascender,
+    descender: src.descender,
+    openTypeNameDesigner: src.designer,
+    openTypeOS2WeightClass: 400,
+    openTypeOS2WinAscent: src.ascender,
+    openTypeOS2WinDescent: -src.descender,
+    postscriptFontName: postScriptName(src),
+  });
+  files['lib.plist'] = plist({ 'public.glyphOrder': src.glyphs.map((g) => g.name) });
+  files['layercontents.plist'] = plist([['public.default', 'glyphs']]);
+  const contents: Record<string, string> = {};
+  for (const g of src.glyphs) {
+    const file = glifFileName(g.name);
+    contents[g.name] = file;
+    files[`glyphs/${file}`] = glif(g);
+  }
+  files['glyphs/contents.plist'] = plist(contents);
+  return files;
+}

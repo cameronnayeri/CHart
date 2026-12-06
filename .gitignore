@@ -1,0 +1,7 @@
+node_modules/
+.venv/
+dist/
+build/
+projects/*/exports/
+*.log
+.DS_Store

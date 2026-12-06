@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sans Typeface Builder</title>
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <header>
+      <span>Sans Typeface Builder</span>
+      <span class="muted">Phase 1</span>
+      <span class="spacer"></span>
+      <button id="export-otf" type="button">Export OTF</button>
+      <button id="build-release" type="button">Build release</button>
+      <button id="reset-all" type="button">Reset all</button>
+      <button id="theme" type="button">Theme: system</button>
+    </header>
+    <main>
+      <section id="panel" aria-label="Parameters">
+        <div class="head">
+          <span>Parameters</span>
+          <span class="spacer"></span>
+          <button id="show-all" type="button">Show: default</button>
+        </div>
+        <div id="rows"></div>
+      </section>
+      <section id="work">
+        <canvas id="editor" aria-label="Editor: the selected letter"></canvas>
+        <div id="strip">
+          <input id="strip-text" type="text" spellcheck="false" autocomplete="off" aria-label="Word strip text" />
+          <canvas id="strip-canvas" aria-label="Word strip"></canvas>
+        </div>
+      </section>
+      <section id="letters" aria-label="Letters">
+        <div class="head"><span>Letters</span></div>
+        <div id="letter-cells"></div>
+      </section>
+    </main>
+    <footer>
+      <span id="status-left"></span>
+      <span class="spacer"></span>
+      <span id="status-right"></span>
+    </footer>
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>

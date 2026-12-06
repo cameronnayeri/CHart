@@ -1,0 +1,4 @@
+# Release builds and font checks. Installed into .venv by scripts/setup-fontmake.sh
+fontmake==3.12.2
+skia-pathops==0.9.2
+opentype-sanitizer==9.2.0

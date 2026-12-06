@@ -1,0 +1,33 @@
+{
+  "name": "sans-typeface-builder",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local web app for drawing sans serif typefaces from shared parts",
+  "scripts": {
+    "dev": "vite",
+    "server": "tsx server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "spike:boolean": "tsx spikes/boolean/run.ts",
+    "setup:fontmake": "sh scripts/setup-fontmake.sh"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "opentype.js": "2.0.0",
+    "pathkit-wasm": "1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "canvaskit-wasm": "0.42.0",
+    "paper": "0.17.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
