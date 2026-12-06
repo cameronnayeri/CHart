@@ -1,12 +1,15 @@
-// Phase 1 interface: n and o drawn from parameters.
+// The interface: n and o drawn from parameters (phase 1), spaced by the area engine and
+// proofed in the live font (phase 2).
 // One state object, one update path: every change makes a new project, the model is
-// rebuilt from it, and the panel, editor, word strip and letter list redraw in the
-// same frame.
+// rebuilt from it, and the panel, editor, word strip, rhythm strip, word line and
+// letter list redraw in the same frame. The proof follows a moment later.
 
 import wasmUrl from 'pathkit-wasm/bin/pathkit.wasm?url';
 import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
-import { type Project, countChanges, defaultProject, sanitizeProject, serializeProject } from '../core/project.ts';
+import { type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeSideOffset } from '../core/project.ts';
+import type { Side } from '../core/spacing.ts';
+import { controlString } from '../core/words.ts';
 import { resetValue, setValue } from '../core/resolve.ts';
 import { postScriptName } from '../core/font.ts';
 import { buildOtf, fontFileName } from '../core/otf.ts';
@@ -15,6 +18,9 @@ import { createPanel } from './panel.ts';
 import { createEditor } from './editor.ts';
 import { createStrip } from './strip.ts';
 import { createLetters } from './letters.ts';
+import { createRhythm } from './rhythm.ts';
+import { createWordLine } from './wordline.ts';
+import { createProof } from './proof.ts';
 import { DEFAULT_TEXT, type State } from './state.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -27,7 +33,7 @@ const state: State = {
   project: firstProject,
   model: buildModel(firstProject, cache),
   selected: 'n',
-  view: { white: false, filled: false, guides: true },
+  view: { white: false, filled: false, guides: true, rhythm: true },
   showAll: false,
   text: DEFAULT_TEXT,
 };
@@ -77,35 +83,94 @@ function setMessage(text: string, error = false) {
 
 // ---------- the regions ----------
 
+/** Store a side offset for the selected letter so that its side reads `value`. */
+function setSide(side: Side, value: number) {
+  const letter = state.model.byName[state.selected];
+  const info = letter.sides[side];
+  const current = side === 'left' ? letter.lsb : letter.rsb;
+  if (info.members.length > 1) {
+    const auto = current - info.letterOffset - info.classOffset;
+    update(storeSideOffset(state.project, 'class', letter.name, side, Math.round(value - info.letterOffset - auto)));
+  } else {
+    const auto = current - info.letterOffset;
+    update(storeSideOffset(state.project, 'letter', letter.name, side, Math.round(value - auto)));
+  }
+}
+
 const panel = createPanel($('rows'), {
   set: (id, value) => update(setValue(state.project, id, value)),
   reset: (id) => update(resetValue(state.project, id)),
+  setSide,
+  resetSide: (side, scope) => update(storeSideOffset(state.project, scope, state.selected, side, undefined)),
 });
 const editor = createEditor($<HTMLCanvasElement>('editor'), () => state, (text) => (statusLeft.textContent = text));
-const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputElement>('strip-text'), () => state, select, (text) => {
+function setStripText(text: string) {
   state.text = text;
   remember('strip-text', text);
   strip.draw();
+  rhythm.draw();
+}
+const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputElement>('strip-text'), () => state, {
+  select,
+  text: setStripText,
+  side: (scope, letter, side, offset) => update(storeSideOffset(state.project, scope, letter, side, offset)),
+  status: (text) => (statusLeft.textContent = text),
+  hover: (h) => rhythm.setHover(h),
 });
+const rhythm = createRhythm($<HTMLCanvasElement>('rhythm'), () => state, () => ({ geometry: strip.geometry(), slots: strip.slots() }));
+const wordLine = createWordLine($<HTMLCanvasElement>('words-canvas'), () => state, select);
 const letters = createLetters($('letter-cells'), () => state, select);
+
+$<HTMLButtonElement>('control').addEventListener('click', () => {
+  const text = controlString(state.selected);
+  strip.setText(text);
+  setStripText(text);
+});
 
 function redraw() {
   const t0 = performance.now();
   panel.refresh(state);
   editor.draw();
   strip.draw();
+  rhythm.draw();
+  wordLine.draw();
   letters.draw();
   return performance.now() - t0;
 }
+
+// ---------- proof ----------
+
+let engine: Promise<BooleanEngine> | null = null;
+const getEngine = () => (engine ??= loadBooleanEngine({ locateFile: () => wasmUrl }));
+const proof = createProof(
+  {
+    root: $('proof'), text: $<HTMLTextAreaElement>('proof-text'), waterfall: $('proof-waterfall'),
+    size: $<HTMLInputElement>('proof-size'), leading: $<HTMLInputElement>('proof-leading'),
+    toggle: $<HTMLButtonElement>('proof-toggle'), status: $('proof-status'),
+  },
+  () => state,
+  getEngine,
+  { get: recall, set: remember },
+);
+/** performance.now() of the last change to the project. */
+let lastEditAt = 0;
+let letterSet = '';
 
 /** The one way anything changes. */
 function update(project: Project, save = true) {
   if (project === state.project) return;
   const t0 = performance.now();
+  lastEditAt = t0;
   state.project = project;
   state.model = buildModel(project, cache);
   const rebuild = performance.now() - t0;
   const draw = redraw();
+  const set = state.model.letters.map((l) => l.name).join('') + state.project.brief.size;
+  if (set !== letterSet) {
+    letterSet = set;
+    proof.layout();
+  }
+  proof.schedule(lastEditAt);
   timing = `rebuild ${rebuild.toFixed(2)} ms  ·  draw ${draw.toFixed(1)} ms`;
   if (undoReset && project !== defaultsAfterReset) forgetReset();
   showStatus();
@@ -181,7 +246,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') state.view.filled = !state.view.filled;
   else if (e.key === 'w' || e.key === 'W') state.view.white = !state.view.white;
   else if (e.key === 'g' || e.key === 'G') state.view.guides = !state.view.guides;
-  else return;
+  else if (e.key === 'r' || e.key === 'R') {
+    state.view.rhythm = !state.view.rhythm;
+    remember('rhythm', state.view.rhythm ? '1' : '0');
+  } else return;
   e.preventDefault();
   if (el.tagName === 'BUTTON') el.blur(); // Space must not also press the focused button
   redraw();
@@ -225,9 +293,6 @@ async function loadProject() {
 
 // ---------- font output ----------
 
-let engine: Promise<BooleanEngine> | null = null;
-const getEngine = () => (engine ??= loadBooleanEngine({ locateFile: () => wasmUrl }));
-
 function download(name: string, data: ArrayBuffer) {
   const url = URL.createObjectURL(new Blob([data], { type: 'font/otf' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
@@ -270,11 +335,23 @@ buildButton.addEventListener('click', async () => {
 
 state.text = recall('strip-text') ?? DEFAULT_TEXT;
 strip.setText(state.text);
+state.view.rhythm = recall('rhythm') !== '0';
 setShowAll(recall('show-all') === '1');
 applyTheme(readTheme());
 timing = 'rebuild 0.00 ms';
 showStatus();
+// For quick checks from the browser console, and for the browser tests.
+Object.assign(window, {
+  sansBuilder: {
+    state, update, setValue, buildModel,
+    proof: proof.info,
+    get lastEditAt() {
+      return lastEditAt;
+    },
+    stripGeometry: () => strip.geometry(),
+    words: () => wordLine.words(),
+  },
+});
 await loadProject();
-void getEngine();
-// For quick checks from the browser console.
-Object.assign(window, { sansBuilder: { state, update, setValue, buildModel } });
+proof.layout();
+proof.schedule(performance.now());

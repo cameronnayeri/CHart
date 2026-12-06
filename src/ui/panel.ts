@@ -1,6 +1,7 @@
-// The parameter panel, generated from the schema: Font, Traits, then the parts of the
-// selected letter. Each row has a name, a number, the inherited value in grey, and a
-// reset that shows when the value differs from what it inherits.
+// The parameter panel, generated from the schema: Font, Traits, the parts of the
+// selected letter, then Spacing and the two sides of the selected letter. Each row has
+// a name, a number, the inherited value in grey, and a reset that shows when the value
+// differs from what it inherits.
 //
 // A number can be typed, stepped with the arrow keys (Shift for ten steps), or
 // scrubbed by dragging its name sideways.
@@ -8,11 +9,26 @@
 import { type ParamDef, type PartType, SCHEMA, decimals } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
 import { PART_INFO } from '../core/parts/index.ts';
+import type { Side } from '../core/spacing.ts';
+import type { Letter } from '../core/assemble.ts';
 import type { State } from './state.ts';
 
 export interface PanelActions {
   set(id: string, value: number): void;
   reset(id: string): void;
+  /** Set a side's shared value (automatic plus class offset) by storing the class offset. */
+  setSide(side: Side, value: number): void;
+  /** Remove the class offset, or this letter's own offset. */
+  resetSide(side: Side, scope: 'class' | 'letter'): void;
+}
+
+interface SideRow {
+  side: Side;
+  scope: 'class' | 'letter';
+  el: HTMLDivElement;
+  input: HTMLInputElement;
+  inherited: HTMLSpanElement;
+  resetButton: HTMLButtonElement;
 }
 
 interface Row {
@@ -33,6 +49,7 @@ const UNIT: Record<ParamDef['unit'], string> = { units: 'font units', ratio: 'ra
 
 export function createPanel(root: HTMLElement, actions: PanelActions) {
   let rows: Row[] = [];
+  let sideRows: SideRow[] = [];
   let built = '';
 
   const group = (title: string, about?: string) => {
@@ -131,14 +148,74 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     return row;
   };
 
+  /**
+   * One side of the selected letter. The class row shows the side's shared value
+   * (automatic plus class offset) with the automatic value in grey: typing stores the
+   * class offset. The letter row shows only this letter's own offset (from Alt-drag in
+   * the word strip) and appears only when there is one.
+   */
+  const makeSideRow = (letter: Letter, side: Side, scope: 'class' | 'letter'): SideRow => {
+    const info = letter.sides[side];
+    const el = document.createElement('div');
+    el.className = 'siderow';
+    el.dataset.side = side;
+    el.dataset.scope = scope;
+    const label = document.createElement('label');
+    const name = side === 'left' ? 'Left' : 'Right';
+    label.textContent = scope === 'class' ? name : `${name}, ${letter.name} only`;
+    label.title = scope === 'class'
+      ? info.members.length > 1
+        ? `Sidebearing shared by ${info.members.join(' ')}, measured on ${info.measuredOn}. Grey is the automatic value. Typing changes the whole class.`
+        : `Sidebearing of this side, which no other letter shares. Grey is the automatic value.`
+      : `This letter's own offset on top of the class. Set it with Alt-drag in the word strip.`;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    if (scope === 'class') input.id = `s-${side}`;
+    else input.readOnly = true;
+    const inherited = document.createElement('span');
+    inherited.className = 'inherited';
+    const resetButton = document.createElement('button');
+    resetButton.type = 'button';
+    resetButton.className = 'reset';
+    resetButton.textContent = 'reset';
+    el.append(label, input, inherited, resetButton);
+    root.append(el);
+    if (scope === 'class') {
+      input.addEventListener('input', () => {
+        const v = Number(input.value.trim().replace(',', '.'));
+        el.classList.toggle('invalid', !Number.isFinite(v) || input.value.trim() === '');
+        if (Number.isFinite(v) && input.value.trim() !== '') actions.setSide(side, Math.round(v));
+      });
+      input.addEventListener('blur', () => el.classList.remove('invalid'));
+      input.addEventListener('focus', () => input.select());
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const v = Number(input.value) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1);
+        input.value = String(v);
+        actions.setSide(side, v);
+      });
+    }
+    resetButton.addEventListener('click', () => actions.resetSide(side, scope));
+    return { side, scope, el, input, inherited, resetButton };
+  };
+
   /** Rebuild the rows when the selected letter or the Show setting changed. */
   const build = (state: State) => {
-    const partTypes = state.model.byName[state.selected]?.partTypes ?? [];
-    const key = `${state.selected}|${state.showAll}|${partTypes.join()}`;
+    const letter = state.model.byName[state.selected];
+    const partTypes = letter?.partTypes ?? [];
+    // A letter-only row exists only for a shared side that carries its own offset.
+    const own = (side: Side) => !!letter && letter.sides[side].members.length > 1 && letter.sides[side].letterOffset !== 0;
+    const key = `${state.selected}|${state.showAll}|${partTypes.join()}|${own('left')}|${own('right')}`;
     if (key === built) return;
     built = key;
+    const scroll = root.scrollTop;
     root.textContent = '';
     rows = [];
+    sideRows = [];
     const visible = (d: ParamDef) => state.showAll || d.defaultView;
     for (const g of ['Font', 'Traits'] as const) {
       const defs = SCHEMA.filter((d) => d.group === g && visible(d));
@@ -153,10 +230,27 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       group(`Part: ${part}`, `Designed on ${info.designedOn}. Inherited by ${info.inheritedBy}.`);
       for (const d of defs) rows.push(makeRow(d));
     }
+    const spacing = SCHEMA.filter((d) => d.group === 'Spacing' && visible(d));
+    if (spacing.length) {
+      group('Spacing');
+      for (const d of spacing) rows.push(makeRow(d));
+    }
+    if (letter) {
+      const cls = (side: Side) => {
+        const i = letter.sides[side];
+        return i.members.length > 1 ? `${i.classLabel} (${i.members.join(' ')})` : 'unique';
+      };
+      group(`Sides of ${letter.name}`, `Left: ${cls('left')}. Right: ${cls('right')}. Drag a side in the word strip, Alt-drag for ${letter.name} only.`);
+      for (const side of ['left', 'right'] as const) {
+        sideRows.push(makeSideRow(letter, side, 'class'));
+        if (own(side)) sideRows.push(makeSideRow(letter, side, 'letter'));
+      }
+    }
     if (!state.showAll) {
       const hidden = SCHEMA.filter((d) => !d.defaultView && (d.group !== 'Part' || partTypes.includes(d.part!))).length;
       group(`${hidden} more with Show: all`);
     }
+    root.scrollTop = scroll;
   };
 
   /** Bring every row up to date with the project. The field being typed in is left alone. */
@@ -172,6 +266,30 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       row.el.classList.toggle('changed', e.changed);
       row.resetButton.title = `Back to ${format(row.def, e.inherited)}`;
       row.resetButton.tabIndex = e.changed ? 0 : -1;
+    }
+    const letter = state.model.byName[state.selected];
+    for (const row of sideRows) {
+      if (!letter) continue;
+      const info = letter.sides[row.side];
+      const value = row.side === 'left' ? letter.lsb : letter.rsb;
+      if (row.scope === 'class') {
+        // A shared side shows the class value (without this letter's own offset); a
+        // unique side shows the letter's value, since its offset is the letter's.
+        const shared = info.members.length > 1;
+        const changed = shared ? info.classOffset !== 0 : info.letterOffset !== 0;
+        if (document.activeElement !== row.input) row.input.value = String(Math.round(shared ? value - info.letterOffset : value));
+        row.inherited.textContent = String(Math.round(value - info.letterOffset - info.classOffset));
+        row.inherited.title = 'Automatic, from the area engine';
+        row.el.classList.toggle('changed', changed);
+        row.resetButton.title = 'Back to automatic';
+        row.resetButton.tabIndex = changed ? 0 : -1;
+      } else {
+        row.input.value = info.letterOffset > 0 ? `+${info.letterOffset}` : String(info.letterOffset);
+        row.inherited.textContent = '';
+        row.el.classList.add('changed');
+        row.resetButton.title = `Remove ${letter.name}'s own offset`;
+        row.resetButton.tabIndex = 0;
+      }
     }
   };
 

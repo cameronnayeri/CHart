@@ -1,6 +1,7 @@
 // Canvas helpers shared by the editor, the word strip and the letter cells.
 
-import type { Pt, Shape } from '../core/geometry.ts';
+import { type Pt, type Shape, pt } from '../core/geometry.ts';
+import type { SideMeasure } from '../core/spacing.ts';
 
 export type Map = (p: Pt) => Pt;
 
@@ -71,4 +72,26 @@ export function vLine(ctx: CanvasRenderingContext2D, x: number, y0: number, y1: 
   ctx.moveTo(snap(x), y0);
   ctx.lineTo(snap(x), y1);
   ctx.stroke();
+}
+
+/**
+ * Shade the white beside a letter that the spacing engine leaves out: deeper than the
+ * depth from the letter's outermost point. Drawn band by band, between the baseline
+ * and the x-height, with the letter at `dx`.
+ */
+export function shadeDeepWhite(ctx: CanvasRenderingContext2D, m: SideMeasure, dx: number, map: Map, xHeight: number, colour: string) {
+  const { ys, margins, limit, side } = m;
+  if (ys.length < 2) return;
+  const half = (ys[1] - ys[0]) / 2;
+  ctx.fillStyle = colour;
+  for (let i = 0; i < ys.length; i++) {
+    const x = margins[i];
+    if (Number.isNaN(x)) continue;
+    const deeper = side === 'left' ? x > limit : x < limit;
+    if (!deeper) continue;
+    const y0 = Math.max(0, ys[i] - half), y1 = Math.min(xHeight, ys[i] + half);
+    if (y1 <= y0) continue;
+    const a = map(pt(Math.min(x, limit) + dx, y1)), b = map(pt(Math.max(x, limit) + dx, y0));
+    ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y + 0.5);
+  }
 }

@@ -4,7 +4,7 @@
 import { type Pt, flatten, pt, winding } from '../core/geometry.ts';
 import type { PartInstance } from '../core/assemble.ts';
 import { PART_INFO, type PNode } from '../core/parts/index.ts';
-import { colours, hLine, prepare, shapePath, snap, vLine } from './draw.ts';
+import { colours, hLine, prepare, shadeDeepWhite, shapePath, snap, vLine } from './draw.ts';
 import type { State } from './state.ts';
 
 interface Hover {
@@ -50,8 +50,10 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
     if (view.white) {
       // The white of the letter as solid shapes: counter and side spaces, between the
       // baseline and the x-height, with the letter cut out of it.
+      // White deeper than the spacing depth is shaded: the engine does not count it.
       ctx.fillStyle = c.fg;
       ctx.fillRect(x0, yX, x1 - x0, yBase - yX);
+      for (const side of ['left', 'right'] as const) shadeDeepWhite(ctx, letter.sides[side].measure, 0, toScreen, m.xHeight, c.muted);
       ctx.fillStyle = c.bg;
       ctx.fill(shapePath(letter.contours, toScreen), 'nonzero');
     }
@@ -128,7 +130,7 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
     const { model, selected } = getState();
     const letter = model.byName[selected];
     if (!hover.at) {
-      onStatus(`${letter.name}  ·  width ${fmt(letter.width)}  ·  advance ${fmt(letter.advance)}  ·  W white shapes  ·  Space filled  ·  G guides`);
+      onStatus(`${letter.name}  ·  width ${fmt(letter.width)}  ·  advance ${fmt(letter.advance)}  ·  W white shapes  ·  Space filled  ·  G guides  ·  R rhythm`);
       return;
     }
     const where = `x ${Math.round(hover.at.x)}  y ${Math.round(hover.at.y)}`;

@@ -36,17 +36,21 @@ describe('parameter schema', () => {
     }
   });
 
-  it('lists levels in resolution order: Font, then Traits, then Part', () => {
-    const order = { Font: 0, Traits: 1, Part: 2 };
+  it('lists levels in resolution order: Font, then Traits, then Part, then Spacing', () => {
+    // Spacing was added in phase 2. It is read after the letters are drawn.
+    const order = { Font: 0, Traits: 1, Part: 2, Spacing: 3 };
     const levels = SCHEMA.map((d) => order[d.group]);
     expect(levels).toEqual([...levels].sort((a, b) => a - b));
   });
 
-  it('shows ten parameters by default in phase 1, all of them Font or Traits', () => {
+  it('shows eleven parameters by default in phase 2: the ten of phase 1 and the space ratio', () => {
+    // Phase 1 showed ten, all Font or Traits. PLAN.md puts the spacing area (the space
+    // ratio) in the default view, and phase 2 is where it has something to move.
     const shown = SCHEMA.filter((d) => d.defaultView);
     expect(shown.map((d) => d.id)).toEqual([
       'metrics.xHeight', 'metrics.ascender', 'metrics.descender', 'weight.stem', 'weight.contrast',
       'proportion.counterWidth', 'traits.tension', 'traits.agreement', 'traits.joinDepth', 'traits.joinThinning',
+      'spacing.spaceRatio',
     ]);
   });
 

@@ -58,8 +58,18 @@ describe.skipIf(!pw)('the app in a browser', () => {
     expect(errors).toEqual([]);
   });
 
-  // An o has no join, so the two join parameters redraw the n and the words but not the o.
-  const reads = (id: string, letter: string) => letter === 'n' || !id.startsWith('traits.join');
+  // Which letters a change reaches is decided by the model: the editor has to redraw
+  // exactly when the letter it shows changed, in shape, spacing or guides. In phase 1 this
+  // was a fixed rule (an o has no join, so the join parameters left it alone). From
+  // phase 2 every letter's spacing follows the n counter, so a join change can move the
+  // o by a unit or not, depending on rounding. tests/letters.test.ts still checks that
+  // the join parameters never change the shape of the o.
+  const letterState = (letter: string) => page.evaluate((l: string) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const m = (window as any).sansBuilder.state.model;
+    const L = m.byName[l];
+    return JSON.stringify([L.contours, L.lsb, L.advance, m.metrics]); // metrics move the guides
+  }, letter);
 
   it.each(SCHEMA.filter((d) => d.defaultView).map((d) => [d.id, d] as const))('typing a new %s redraws the letters that read it and the word strip, at once', async (id, def) => {
     const from = Number(await field(id).inputValue());
@@ -67,11 +77,13 @@ describe.skipIf(!pw)('the app in a browser', () => {
     try {
       for (const letter of ['n', 'o']) {
         await page.click(`[data-letter="${letter}"]`);
-        const before = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas') };
+        const before = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter) };
         await field(id).fill(String(to));
         // No waiting: the redraw happens inside the input event.
-        const after = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas') };
-        expect(after.editor !== before.editor, `${letter} editor after ${id} = ${to}`).toBe(reads(id, letter));
+        const after = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter) };
+        expect(after.editor !== before.editor, `${letter} editor after ${id} = ${to}`).toBe(after.letter !== before.letter);
+        // Every default-view parameter reaches the n: its shape, its spacing or its guides.
+        if (letter === 'n') expect(after.letter, `n after ${id} = ${to}`).not.toBe(before.letter);
         // The strip fits ascender to descender, so even those two move it.
         expect(after.strip, `word strip after ${id} = ${to}`).not.toBe(before.strip);
         expect(await page.locator(`.row[data-id="${id}"]`).getAttribute('class')).toContain('changed');

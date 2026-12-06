@@ -7,9 +7,12 @@
 //   2. Traits  shared character of the curves stored as the value itself
 //   3. Part    one part's own parameters      stored as an adjustment to the default
 //   4. Letter  offsets on any of the above    stored per letter (see resolve.ts)
+//
+// Spacing comes last. Its values are font-wide and stored as the value itself, like
+// Font and Traits, but they are read after the letters are drawn (see spacing.ts).
 
 export type Unit = 'units' | 'ratio' | 'degrees';
-export type Group = 'Font' | 'Traits' | 'Part';
+export type Group = 'Font' | 'Traits' | 'Part' | 'Spacing';
 export type PartType = 'stem' | 'arch' | 'round';
 
 /** Reads another parameter's resolved value. Formulas may only read levels above their own. */
@@ -39,8 +42,14 @@ export interface ParamDef {
 
 export const PART_TYPES: PartType[] = ['stem', 'arch', 'round'];
 
+/**
+ * Default space ratio. Chosen so the n keeps the sidebearings phase 1 gave it (a
+ * quarter of its counter width on each side) at the default parameters.
+ */
+export const SPACE_RATIO = 0.32;
+
 /** Sections whose values are stored directly on the project, in panel order. */
-export const FONT_SECTIONS = ['metrics', 'weight', 'proportion', 'traits'] as const;
+export const FONT_SECTIONS = ['metrics', 'weight', 'proportion', 'traits', 'spacing'] as const;
 
 export const SCHEMA: ParamDef[] = [
   // ---------- 1. Font: metrics ----------
@@ -173,6 +182,30 @@ export const SCHEMA: ParamDef[] = [
     id: 'round.tensionOffset', group: 'Part', part: 'round', label: 'Tension offset', unit: 'ratio',
     help: 'Makes the o squarer or rounder than the shared tension.',
     default: 0, soft: [-0.5, 0.5], step: 0.01, defaultView: false,
+  },
+
+  // ---------- Spacing (PLAN.md, "Spacing") ----------
+  {
+    id: 'spacing.spaceRatio', group: 'Spacing', label: 'Space ratio', unit: 'ratio',
+    help: 'White beside each side of a letter, as a share of the n counter area. Raise it to loosen every letter evenly. The spacing also follows the n counter: open the counter and the spacing opens with it.',
+    default: SPACE_RATIO, soft: [0.1, 0.6], step: 0.01, defaultView: true,
+  },
+  {
+    id: 'spacing.depth', group: 'Spacing', label: 'Depth', unit: 'ratio',
+    help: 'How deep into a letter white still counts, from its outermost point, as a share of the x-height. Keeps open shapes like c and r from soaking up space.',
+    default: 0.15, soft: [0.05, 0.4], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'spacing.zoneOvershoot', group: 'Spacing', label: 'Zone overshoot', unit: 'units',
+    help: 'How far the measured zone runs past the baseline and the x-height.',
+    default: (v) => v('metrics.overshoot'), formula: 'Overshoot',
+    soft: [0, 40], step: 1, defaultView: false,
+  },
+  {
+    id: 'spacing.wordSpace', group: 'Spacing', label: 'Word space', unit: 'units',
+    help: 'Width of the space character.',
+    default: (v) => v('proportion.counterWidth') * 0.93, formula: 'Counter width × 0.93',
+    soft: [100, 500], step: 1, defaultView: false,
   },
 ];
 

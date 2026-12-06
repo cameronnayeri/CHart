@@ -51,7 +51,7 @@ body {
 
 body {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   background: var(--bg);
   color: var(--fg);
   font: 400 var(--size) / 1.4 var(--ui);
@@ -145,7 +145,8 @@ main {
   display: block;
 }
 
-.row {
+.row,
+.siderow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 64px 50px 38px;
   align-items: center;
@@ -153,7 +154,8 @@ main {
   padding: 1px 12px;
 }
 
-.row label {
+.row label,
+.siderow label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -162,7 +164,8 @@ main {
   touch-action: none;
 }
 
-.row input {
+.row input,
+.siderow input {
   width: 100%;
   font: inherit;
   font-family: var(--mono);
@@ -174,11 +177,13 @@ main {
   text-align: right;
 }
 
-.row input:hover {
+.row input:hover,
+.siderow input:hover {
   border-color: var(--muted);
 }
 
-.row .inherited {
+.row .inherited,
+.siderow .inherited {
   font-family: var(--mono);
   color: var(--muted);
   text-align: right;
@@ -186,26 +191,31 @@ main {
   white-space: nowrap;
 }
 
-.row .reset {
+.row .reset,
+.siderow .reset {
   visibility: hidden;
   padding: 0 4px;
   border-color: transparent;
   color: var(--changed);
 }
 
-.row .reset:hover {
+.row .reset:hover,
+.siderow .reset:hover {
   border-color: var(--changed);
 }
 
-.row.changed input {
+.row.changed input,
+.siderow.changed input {
   color: var(--changed);
 }
 
-.row.changed .reset {
+.row.changed .reset,
+.siderow.changed .reset {
   visibility: visible;
 }
 
-.row.invalid input {
+.row.invalid input,
+.siderow.invalid input {
   border-color: var(--changed);
 }
 
@@ -230,15 +240,24 @@ main {
   border-top: 1px solid var(--line);
 }
 
+.strip-head {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+
+.strip-head button {
+  border-width: 0 0 0 1px;
+}
+
 #strip-text {
   display: block;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   font: inherit;
   font-family: var(--mono);
   color: var(--fg);
   background: var(--bg);
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   padding: 6px 12px;
 }
@@ -248,6 +267,109 @@ main {
   width: 100%;
   height: 150px;
   cursor: pointer;
+}
+
+#strip-canvas.side {
+  cursor: ew-resize;
+}
+
+#rhythm {
+  display: block;
+  width: 100%;
+  height: 40px;
+  border-top: 1px solid var(--line);
+}
+
+#rhythm.hidden {
+  display: none;
+}
+
+#words-canvas {
+  display: block;
+  width: 100%;
+  height: 64px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+
+/* ---------- proof ---------- */
+
+#proof {
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+#proof .head {
+  border-bottom: 1px solid var(--line);
+}
+
+#proof.collapsed .head {
+  border-bottom: 0;
+}
+
+#proof .head input {
+  width: 48px;
+  font: inherit;
+  font-family: var(--mono);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 1px 4px;
+  text-align: right;
+}
+
+#proof-status {
+  font-family: var(--mono);
+}
+
+#proof-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  height: 190px;
+}
+
+#proof.collapsed #proof-body {
+  display: none;
+}
+
+#proof-text {
+  display: block;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  color: var(--fg);
+  background: var(--bg);
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  padding: 8px 12px;
+  outline: none;
+}
+
+#proof-waterfall {
+  overflow: auto;
+  padding: 8px 12px;
+}
+
+#proof-waterfall div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+#proof-waterfall .pt {
+  flex: none;
+  width: 28px;
+  font: 400 var(--size) var(--mono);
+  color: var(--muted);
+  text-align: right;
+}
+
+#proof-waterfall .brief .pt {
+  color: var(--select);
 }
 
 /* ---------- letters ---------- */
@@ -285,5 +407,13 @@ main {
 
 #status-right.error,
 #status-right .limit {
+  color: var(--changed);
+}
+
+.siderow label {
+  cursor: default;
+}
+
+.group .about.limit {
   color: var(--changed);
 }

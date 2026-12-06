@@ -10,6 +10,8 @@ export interface View {
   filled: boolean;
   /** G: metric lines and guides. */
   guides: boolean;
+  /** R: the rhythm strip under the word strip. */
+  rhythm: boolean;
 }
 
 export interface State {
@@ -25,3 +27,9 @@ export interface State {
 }
 
 export const DEFAULT_TEXT = 'nnoonon';
+
+/** Where the cursor is over a side space in the word strip, shared by the strip and the rhythm strip. */
+export interface SideHover {
+  index: number;
+  side: 'left' | 'right';
+}

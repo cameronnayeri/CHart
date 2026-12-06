@@ -1,23 +1,241 @@
-// Sidebearings.
+// Sidebearings from the white beside each letter: the area engine.
 //
-// PROVISIONAL. Phase 2 replaces this file's rule with the area engine (a port of
-// HT Letterspacer tied to the n counter). Until then each side of a letter gets a
-// fixed share of the n counter width, by the kind of shape on that side, so the word
-// strip and exported fonts have plausible advances and they open and close with the
-// counters. Nothing in a project file depends on these numbers.
+// A port of HT Letterspacer (https://letterspacer.htfonts.com), tied to the n counter
+// as PLAN.md describes under "Spacing":
+//
+//   1. Take a horizontal zone: baseline to x-height, plus the zone overshoot at both ends.
+//   2. On each side, measure the white between the letter's edge and a vertical line
+//      at its outermost point, inside the zone.
+//   3. Leave out white deeper than the depth from that outermost point, so open
+//      shapes (c, r) do not soak up space. A row that misses the letter entirely
+//      counts as white down to the depth.
+//   4. Put the sidebearing where the white beside the letter reaches the target area:
+//        sidebearing = (target - white already beside the letter) / zone height
+//
+// The target is the space ratio times the area of the n counter, so the white inside
+// the letters and the white between them stay in proportion (Highsmith's glyph space).
+//
+// Sides built from the same part share one value (side classes). The engine runs once
+// per class, on the first member that exists, and every member takes that value. Each
+// side can then carry a class offset and a letter offset, the same inherit-plus-offset
+// rule the shapes use.
+//
+// Pure functions, no DOM. Scanning works on flattened outlines and the nonzero rule,
+// so overlapping parts need no boolean operation first.
 
-export type SideKind = 'stem' | 'landing' | 'round';
+import { type Shape, flatten } from './geometry.ts';
 
-/** Sidebearing as a share of the n counter width. */
-export const PROVISIONAL_SIDE: Record<SideKind, number> = {
-  stem: 0.25, // straight side of a stem
-  landing: 0.235, // straight side under an arch, slightly tighter because the shoulder opens it
-  round: 0.14, // widest point of a round
-};
+export type Side = 'left' | 'right';
 
-/** Word space as a share of the n counter width (PLAN.md, "Spacing"). */
-export const PROVISIONAL_WORD_SPACE = 0.93;
+// ---------- tolerance ----------
 
-export function provisionalSidebearing(kind: SideKind, counterWidth: number): number {
-  return Math.max(0, counterWidth) * PROVISIONAL_SIDE[kind];
+/**
+ * How far a gap may stray from the ideal gap, as an equivalent width in font units
+ * (gap area divided by zone height). Sidebearings are whole units, so each side can
+ * be up to half a unit off its exact value, one unit per gap; compiled outlines round
+ * every point to a whole unit, which moves an edge by up to half a unit more. 1.5 units
+ * is that budget. At 1000 units per em it is 0.11 pt at 72 pt, and 0.02 pt at 12 pt.
+ * Set in phase 2: see DECISIONS.md.
+ */
+export const GAP_TOLERANCE = 1.5;
+
+// ---------- side classes ----------
+
+export interface SideClass {
+  id: string;
+  side: Side;
+  /** What the side is built from, in words. */
+  label: string;
+  /** In order of preference for the letter the engine measures. */
+  members: string[];
+}
+
+/** PLAN.md, "Linked sides". Every side not listed here is unique to its letter. */
+export const SIDE_CLASSES: SideClass[] = [
+  { id: 'xstem-left', side: 'left', label: 'x-height stem', members: ['n', 'm', 'r', 'i', 'j', 'p', 'u'] },
+  { id: 'ascstem-left', side: 'left', label: 'ascender stem', members: ['h', 'b', 'k', 'l'] },
+  { id: 'stem-right', side: 'right', label: 'stem', members: ['i', 'l', 'd', 'q', 'u'] },
+  { id: 'arch-right', side: 'right', label: 'arch landing', members: ['n', 'm', 'h'] },
+  { id: 'round-left', side: 'left', label: 'round', members: ['o', 'c', 'e', 'd', 'q'] },
+  { id: 'round-right', side: 'right', label: 'round', members: ['o', 'b', 'p'] },
+];
+
+/** The class of one side of a letter. A side in no shared class is a class of one. */
+export function sideClassOf(letter: string, side: Side): SideClass {
+  return (
+    SIDE_CLASSES.find((c) => c.side === side && c.members.includes(letter)) ??
+    { id: `${letter}-${side}`, side, label: 'unique', members: [letter] }
+  );
+}
+
+// ---------- scanning ----------
+
+/**
+ * Where each row crosses into and out of ink, under the nonzero rule.
+ * Returns, per row, the ink runs as a flat list [in, out, in, out, ...] in x order.
+ * A row exactly on a horizontal edge counts the ink above it.
+ */
+export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
+  const hits: { x: number; dir: number }[][] = ys.map(() => []);
+  if (!ys.length) return [];
+  const y0 = ys[0];
+  const dy = ys.length > 1 ? (ys[ys.length - 1] - y0) / (ys.length - 1) : 1;
+  const uniform = ys.every((y, i) => Math.abs(y - (y0 + i * dy)) < 1e-9);
+  for (const c of shape) {
+    const poly = flatten(c, steps);
+    for (let i = 0; i < poly.length - 1; i++) {
+      const a = poly[i], b = poly[i + 1];
+      if (a.y === b.y) continue;
+      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+      const dir = b.y > a.y ? 1 : -1;
+      // rows with lo <= y < hi
+      let k0 = 0, k1 = ys.length - 1;
+      if (uniform && dy > 0) {
+        k0 = Math.max(0, Math.ceil((lo - y0) / dy - 1e-9));
+        k1 = Math.min(ys.length - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1);
+      }
+      for (let k = k0; k <= k1; k++) {
+        const y = ys[k];
+        if (y < lo || y >= hi) continue;
+        hits[k].push({ x: a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y), dir });
+      }
+    }
+  }
+  return hits.map((row) => {
+    row.sort((p, q) => p.x - q.x);
+    const runs: number[] = [];
+    let w = 0;
+    for (const h of row) {
+      const before = w;
+      w += h.dir;
+      if (before === 0 && w !== 0) runs.push(h.x);
+      else if (before !== 0 && w === 0) runs.push(h.x);
+    }
+    return runs;
+  });
+}
+
+/**
+ * Rows through the middle of `count` equal bands from a to b. Areas are summed band
+ * by band (the midpoint rule), so no row ever sits exactly on the edge of the zone.
+ */
+export function rows(a: number, b: number, count: number): number[] {
+  return Array.from({ length: count }, (_, i) => a + ((b - a) * (i + 0.5)) / count);
+}
+
+/** Height of one band of a set of rows from rows(). */
+const band = (ys: number[], a: number, b: number) => (ys.length ? (b - a) / ys.length : 0);
+
+/** Band height of rows from rows(), read back from the rows themselves. */
+const step = (ys: number[]) => (ys.length > 1 ? (ys[ys.length - 1] - ys[0]) / (ys.length - 1) : 0);
+
+/** Rows per zone for the engine. About 3 units apart at a 500 unit x-height. */
+export const ROWS = 160;
+
+// ---------- one side ----------
+
+export interface SideMeasure {
+  side: Side;
+  /** Row heights, bottom to top. */
+  ys: number[];
+  /** First ink met from this side on each row, or NaN where the row misses the letter. */
+  margins: number[];
+  /** Outermost ink inside the zone. */
+  extreme: number;
+  /** extreme moved inward by the depth: white past this line is not counted. */
+  limit: number;
+  /** White between the extreme and the letter, inside the depth, in square units. */
+  area: number;
+}
+
+export interface Zone {
+  bottom: number;
+  top: number;
+}
+
+/** Measure one side from rows already scanned (see scanRows). */
+export function measureFromRows(runs: number[][], ys: number[], side: Side, depth: number): SideMeasure {
+  const margins = runs.map((r) => (r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN));
+  const found = margins.filter((x) => !Number.isNaN(x));
+  if (!found.length) return { side, ys, margins, extreme: 0, limit: 0, area: 0 };
+  const extreme = side === 'left' ? Math.min(...found) : Math.max(...found);
+  const d = Math.max(0, depth);
+  const limit = side === 'left' ? extreme + d : extreme - d;
+  const white = margins.map((x) => {
+    if (Number.isNaN(x)) return d;
+    return side === 'left' ? Math.min(x, limit) - extreme : extreme - Math.max(x, limit);
+  });
+  const area = white.reduce((sum, w) => sum + w, 0) * step(ys);
+  return { side, ys, margins, extreme, limit, area };
+}
+
+/** Measure one side of a shape inside a zone. */
+export function measureSide(shape: Shape, side: Side, zone: Zone, depth: number, count = ROWS): SideMeasure {
+  const ys = rows(zone.bottom, zone.top, count);
+  return measureFromRows(scanRows(shape, ys), ys, side, depth);
+}
+
+/** Distance from the outermost ink to the sidebearing line that makes the side's white equal the target. */
+export function autoSidebearing(m: { area: number }, target: number, zoneHeight: number): number {
+  return zoneHeight > 0 ? (target - m.area) / zoneHeight : 0;
+}
+
+/**
+ * Area of a letter's main counter, from the baseline to the x-height: the widest white
+ * enclosed between two runs of ink at half the x-height, followed up and down row by
+ * row for as long as it stays connected. For the n that is the white under the arch
+ * (and not the notch where the arch leaves the stem), for the o the white inside the bowl.
+ */
+export function counterArea(shape: Shape, xHeight: number, count = 250): number {
+  const ys = rows(0, xHeight, count);
+  const gaps = scanRows(shape, ys).map((r) => {
+    const out: [number, number][] = [];
+    for (let i = 1; i + 1 < r.length; i += 2) out.push([r[i], r[i + 1]]);
+    return out;
+  });
+  const mid = Math.floor(count / 2);
+  if (!gaps[mid].length) return 0;
+  const seed = gaps[mid].reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+  let total = seed[1] - seed[0];
+  for (const dir of [1, -1]) {
+    let prev = seed;
+    for (let i = mid + dir; i >= 0 && i < count; i += dir) {
+      const next = gaps[i]
+        .filter((g) => g[0] < prev[1] && g[1] > prev[0])
+        .reduce<[number, number] | null>((a, b) => (!a || Math.min(b[1], prev[1]) - Math.max(b[0], prev[0]) > Math.min(a[1], prev[1]) - Math.max(a[0], prev[0]) ? b : a), null);
+      if (!next) break;
+      total += next[1] - next[0];
+      prev = next;
+    }
+  }
+  return total * band(ys, 0, xHeight);
+}
+
+/** Shift a measure sideways, for placing a letter at its sidebearing. */
+export function moveMeasure(m: SideMeasure, dx: number): SideMeasure {
+  if (dx === 0) return m;
+  return { ...m, margins: m.margins.map((x) => x + dx), extreme: m.extreme + dx, limit: m.limit + dx };
+}
+
+/**
+ * The white between two letters set side by side, as the engine counts it: the right
+ * side of a and the left side of b, each inside the depth. `bx` is where b starts
+ * relative to a. Both measures must share the same rows.
+ */
+export function gapArea(right: SideMeasure, left: SideMeasure, bx: number): number {
+  const { ys } = right;
+  const w = ys.map((_, i) => {
+    const a = Number.isNaN(right.margins[i]) ? right.limit : Math.max(right.margins[i], right.limit);
+    const b = (Number.isNaN(left.margins[i]) ? left.limit : Math.min(left.margins[i], left.limit)) + bx;
+    return b - a;
+  });
+  return w.reduce((sum, x) => sum + x, 0) * step(ys);
+}
+
+/** Ink runs of a letter on one row, e.g. at half the x-height for the rhythm strip. */
+export function inkRuns(shape: Shape, y: number): [number, number][] {
+  const r = scanRows(shape, [y])[0];
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < r.length; i += 2) out.push([r[i], r[i + 1]]);
+  return out;
 }

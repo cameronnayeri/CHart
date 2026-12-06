@@ -3,6 +3,9 @@
 // above it, so a new project is almost empty.
 
 import { type PartType, FONT_SECTIONS, PART_TYPES, SCHEMA, hasParam, paramDef, splitId } from './schema.ts';
+import { type Side, SIDE_CLASSES, sideClassOf } from './spacing.ts';
+
+const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
 export const PROJECT_VERSION = 1;
 
@@ -36,6 +39,8 @@ export interface Project {
   parts: Partial<Record<PartType, PartData>>;
   letters: Record<string, LetterData>;
   spacing: Record<string, number>;
+  /** Offsets on shared side classes (spacing.ts), keyed by class id. Absent when empty. */
+  sideClasses?: Record<string, number>;
 }
 
 export function defaultProject(): Project {
@@ -110,8 +115,10 @@ export function sanitizeProject(raw: unknown): Project {
       if (Object.keys(letter).length) p.letters[name] = letter;
     }
   }
-  if (isObj(raw.spacing)) {
-    for (const [key, value] of Object.entries(raw.spacing)) if (isNum(value)) p.spacing[key] = value;
+  if (isObj(raw.sideClasses)) {
+    const classes: Record<string, number> = {};
+    for (const [id, value] of Object.entries(raw.sideClasses)) if (isNum(value) && value !== 0 && SHARED_CLASS_IDS.has(id)) classes[id] = value;
+    if (Object.keys(classes).length) p.sideClasses = classes;
   }
   return p;
 }
@@ -172,6 +179,32 @@ export function storeLetterOffset(p: Project, letter: string, id: string, offset
 export function countChanges(p: Project): number {
   let n = 0;
   for (const def of SCHEMA) if (storedValue(p, def.id) !== undefined) n++;
-  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length;
+  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length;
+  n += Object.keys(p.sideClasses ?? {}).length;
   return n;
+}
+
+/**
+ * Store or remove a spacing offset on one side. `class` reaches every letter whose
+ * side is in the same class (a unique side's class is the letter itself, so it is
+ * stored on the letter). `letter` reaches this letter only. Zero removes it.
+ */
+export function storeSideOffset(p: Project, scope: 'class' | 'letter', letter: string, side: Side, offset: number | undefined): Project {
+  const next = cloneProject(p);
+  const cls = sideClassOf(letter, side);
+  const v = offset === undefined || !Number.isFinite(offset) || offset === 0 ? undefined : offset;
+  if (scope === 'class' && cls.members.length > 1) {
+    const classes = (next.sideClasses ??= {});
+    if (v === undefined) delete classes[cls.id];
+    else classes[cls.id] = v;
+    if (!Object.keys(classes).length) delete next.sideClasses;
+    return next;
+  }
+  const data = (next.letters[letter] ??= {});
+  const spacing = (data.spacing ??= {});
+  if (v === undefined) delete spacing[side];
+  else spacing[side] = v;
+  if (!Object.keys(spacing).length) delete data.spacing;
+  if (!Object.keys(data).length) delete next.letters[letter];
+  return next;
 }

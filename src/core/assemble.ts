@@ -5,12 +5,14 @@
 //   o  round
 // Phase 3 turns recipes into data and adds mirror, rotate and clip.
 
-import { type Shape, pt } from './geometry.ts';
+import { type Shape, bounds, pt } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
 import { GENERATORS, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
-import { type SideKind, PROVISIONAL_WORD_SPACE, provisionalSidebearing } from './spacing.ts';
+import {
+  type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf,
+} from './spacing.ts';
 import { type FontSource, type GlyphSource, notdef } from './font.ts';
 
 export interface PartInstance {
@@ -21,6 +23,22 @@ export interface PartInstance {
   shape: PartShape;
   /** One-line measurements for the status line. */
   measure: string;
+}
+
+/** How one side of a letter got its sidebearing. */
+export interface SideInfo {
+  /** Side class id and what the side is built from (spacing.ts). */
+  classId: string;
+  classLabel: string;
+  /** Letters sharing this side, and the one the engine measured. */
+  members: string[];
+  measuredOn: string;
+  /** Engine value: distance from the outermost ink to the sidebearing line. */
+  auto: number;
+  classOffset: number;
+  letterOffset: number;
+  /** This letter's own white, in glyph coordinates. */
+  measure: SideMeasure;
 }
 
 export interface Letter {
@@ -36,6 +54,17 @@ export interface Letter {
   advance: number;
   /** Part parameters this letter reads, for the Part group of the panel. */
   partTypes: PartType[];
+  sides: Record<Side, SideInfo>;
+}
+
+export interface SpacingInfo {
+  zone: Zone;
+  /** Depth in font units. */
+  depth: number;
+  /** White beside each side, in square units: space ratio × n counter area. */
+  target: number;
+  /** Area of the n counter, between the stems from the baseline to the x-height. */
+  counterArea: number;
 }
 
 export interface Model {
@@ -45,6 +74,7 @@ export interface Model {
   byName: Record<string, Letter>;
   /** Advance of the space. */
   space: number;
+  spacing: SpacingInfo;
   /** Values a generator clamped to keep a shape valid, as `letter part: what`. */
   limits: string[];
 }
@@ -89,9 +119,6 @@ const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
 interface Built {
   parts: { key: string; type: PartType; shape: PartShape; measure: string }[];
-  width: number;
-  left: SideKind;
-  right: SideKind;
 }
 
 function buildN(r: Resolver, cache?: PartCache): Built {
@@ -130,9 +157,6 @@ function buildN(r: Resolver, cache?: PartCache): Built {
         measure: `counter ${fmt(innerFoot - drawnStem)}  ·  top ${fmt(apexOut.y - apexIn.y)}  ·  landing ${fmt(foot - innerFoot)}`,
       },
     ],
-    width: foot,
-    left: 'stem',
-    right: 'landing',
   };
 }
 
@@ -151,15 +175,11 @@ function buildO(r: Resolver, cache?: PartCache): Built {
     bias: r.get('traits.bias'),
   }, cache);
   const [o, i] = shape.edges;
-  const width = o.nodes[0].at.x;
   return {
     parts: [{
       key: 'round', type: 'round', shape,
       measure: `counter ${fmt(i.nodes[0].at.x - i.nodes[2].at.x)}  ·  sides ${fmt(o.nodes[0].at.x - i.nodes[0].at.x)}  ·  top ${fmt(o.nodes[1].at.y - i.nodes[3].at.y)}  ·  bottom ${fmt(i.nodes[1].at.y - o.nodes[3].at.y)}`,
     }],
-    width,
-    left: 'round',
-    right: 'round',
   };
 }
 
@@ -170,39 +190,93 @@ const RECIPES: Record<(typeof LETTERS)[number], (r: Resolver, cache?: PartCache)
 /** The whole pipeline. Pass the same cache on every call to rebuild only what changed. */
 export function buildModel(project: Project, cache?: PartCache): Model {
   const font = createResolver(project);
-  const counterWidth = font.get('proportion.counterWidth');
-  const letters: Letter[] = [];
   const limits: string[] = [];
-  for (const name of LETTERS) {
+
+  // 1. Draw every letter at its own origin.
+  const drawn = LETTERS.map((name) => {
     const r = project.letters[name]?.offsets ? createResolver(project, name) : font;
     const built = RECIPES[name](r, cache);
-    const lsb = provisionalSidebearing(built.left, counterWidth) + (project.letters[name]?.spacing?.left ?? 0);
-    const rsb = provisionalSidebearing(built.right, counterWidth) + (project.letters[name]?.spacing?.right ?? 0);
-    const parts: PartInstance[] = built.parts.map((p) => ({ ...p, shape: movePart(p.shape, lsb) }));
-    for (const p of parts) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
-    letters.push({
+    for (const p of built.parts) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
+    const contours = built.parts.flatMap((p) => p.shape.contours);
+    return { name, built, contours, box: bounds(contours) };
+  });
+
+  // 2. Measure the white. The target is the space ratio times the n counter.
+  const xHeight = font.get('metrics.xHeight');
+  const over = font.get('spacing.zoneOvershoot');
+  const zone: Zone = { bottom: -over, top: xHeight + over };
+  const H = zone.top - zone.bottom;
+  const depth = font.get('spacing.depth') * xHeight;
+  const n = drawn.find((d) => d.name === 'n');
+  const nCounter = n ? counterArea(n.contours, xHeight) : font.get('proportion.counterWidth') * xHeight;
+  const target = font.get('spacing.spaceRatio') * nCounter;
+  const ys = rows(zone.bottom, zone.top, ROWS);
+  const measured = new Map<string, Record<Side, SideMeasure>>(drawn.map((d) => {
+    const runs = scanRows(d.contours, ys);
+    return [d.name, { left: measureFromRows(runs, ys, 'left', depth), right: measureFromRows(runs, ys, 'right', depth) }];
+  }));
+
+  // 3. Each side takes its class's value, measured on the first member that exists,
+  //    plus the class offset and the letter offset. Sidebearings and advances are
+  //    rounded to whole units, as the font stores them.
+  const letters: Letter[] = drawn.map(({ name, built, box }) => {
+    const own = measured.get(name)!;
+    const side = (s: Side) => {
+      const cls = sideClassOf(name, s);
+      const measuredOn = cls.members.find((m) => measured.has(m)) ?? name;
+      const classOffset = cls.members.length > 1 ? project.sideClasses?.[cls.id] ?? 0 : 0;
+      const letterOffset = project.letters[name]?.spacing?.[s] ?? 0;
+      const auto = autoSidebearing(measured.get(measuredOn)![s], target, H);
+      return { classId: cls.id, classLabel: cls.label, members: cls.members, measuredOn, auto, classOffset, letterOffset, total: auto + classOffset + letterOffset };
+    };
+    const L = side('left'), R = side('right');
+    // Hold: a letter is never narrower than its own ink, so it cannot overlap the
+    // next copy of itself. Only reached when the space ratio is far below its range.
+    const short = -(L.total + (own.left.extreme - box.xMin) + R.total + (box.xMax - own.right.extreme));
+    if (short > 0) {
+      L.total += short / 2;
+      R.total += short / 2;
+      limits.push(`${name} spacing: sidebearings held so the letter does not overlap itself`);
+    }
+    // A sidebearing is measured from the outermost ink in the zone; the font measures
+    // it from the outermost ink anywhere. They differ only for letters reaching outside the zone.
+    const width = box.xMax - box.xMin;
+    const lsb = Math.round(L.total + (own.left.extreme - box.xMin));
+    // Rounding must not undo the hold.
+    const advance = Math.max(Math.round(lsb + width + R.total + (box.xMax - own.right.extreme)), short > 0 ? Math.ceil(width) : -Infinity);
+    const dx = lsb - box.xMin;
+    const parts: PartInstance[] = built.parts.map((p) => ({ ...p, shape: movePart(p.shape, dx) }));
+    const { total: _l, ...left } = L;
+    const { total: _r, ...right } = R;
+    return {
       name,
       unicode: name.codePointAt(0)!,
       parts,
       contours: parts.flatMap((p) => p.shape.contours),
       lsb,
-      width: built.width,
-      rsb,
-      advance: lsb + built.width + rsb,
+      width,
+      rsb: advance - lsb - width,
+      advance,
       partTypes: [...new Set(parts.map((p) => p.type))],
-    });
-  }
+      sides: {
+        left: { ...left, measure: moveMeasure(own.left, dx) },
+        right: { ...right, measure: moveMeasure(own.right, dx) },
+      },
+    };
+  });
+
   return {
     metrics: {
       upm: project.metrics.upm ?? 1000,
-      xHeight: font.get('metrics.xHeight'),
+      xHeight,
       ascender: font.get('metrics.ascender'),
       descender: font.get('metrics.descender'),
       overshoot: font.get('metrics.overshoot'),
     },
     letters,
     byName: Object.fromEntries(letters.map((l) => [l.name, l])),
-    space: Math.max(0, counterWidth) * PROVISIONAL_WORD_SPACE,
+    space: Math.max(0, Math.round(font.get('spacing.wordSpace'))),
+    spacing: { zone, depth, target, counterArea: nCounter },
     limits,
   };
 }

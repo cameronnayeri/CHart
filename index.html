@@ -9,7 +9,7 @@
   <body>
     <header>
       <span>Sans Typeface Builder</span>
-      <span class="muted">Phase 1</span>
+      <span class="muted">Phase 2</span>
       <span class="spacer"></span>
       <button id="export-otf" type="button">Export OTF</button>
       <button id="build-release" type="button">Build release</button>
@@ -28,8 +28,13 @@
       <section id="work">
         <canvas id="editor" aria-label="Editor: the selected letter"></canvas>
         <div id="strip">
-          <input id="strip-text" type="text" spellcheck="false" autocomplete="off" aria-label="Word strip text" />
+          <div class="strip-head">
+            <input id="strip-text" type="text" spellcheck="false" autocomplete="off" aria-label="Word strip text" />
+            <button id="control" type="button" title="Fill the strip with the control string of the selected letter">Control</button>
+          </div>
           <canvas id="strip-canvas" aria-label="Word strip"></canvas>
+          <canvas id="rhythm" aria-label="Rhythm strip: stems and gaps at half the x-height, and the white between letters"></canvas>
+          <canvas id="words-canvas" aria-label="Words made of the letters that exist"></canvas>
         </div>
       </section>
       <section id="letters" aria-label="Letters">
@@ -37,6 +42,23 @@
         <div id="letter-cells"></div>
       </section>
     </main>
+    <section id="proof" aria-label="Proof">
+      <div class="head">
+        <span>Proof</span>
+        <label for="proof-size">Size</label>
+        <input id="proof-size" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" />
+        <span class="muted">pt</span>
+        <label for="proof-leading">Line spacing</label>
+        <input id="proof-leading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" />
+        <span class="spacer"></span>
+        <span id="proof-status" class="muted"></span>
+        <button id="proof-toggle" type="button">Hide</button>
+      </div>
+      <div id="proof-body">
+        <textarea id="proof-text" spellcheck="false" aria-label="Proof text"></textarea>
+        <div id="proof-waterfall" aria-label="Size waterfall"></div>
+      </div>
+    </section>
     <footer>
       <span id="status-left"></span>
       <span class="spacer"></span>

@@ -7,7 +7,7 @@ import { buildModel, toFontSource, LETTERS, type Model, type PartCache } from '.
 import { defaultProject, storeLetterOffset } from '../src/core/project.ts';
 import { createResolver, setValue } from '../src/core/resolve.ts';
 import { SCHEMA } from '../src/core/schema.ts';
-import { bounds, toSvgPath } from '../src/core/geometry.ts';
+import { bounds, toSvgPath, translate } from '../src/core/geometry.ts';
 import { checkLetter, checkPart, rng } from './part-checks.ts';
 import { buildOtf } from '../src/core/otf.ts';
 import { writeUfo } from '../src/core/ufo.ts';
@@ -17,7 +17,10 @@ import { dirname, join } from 'node:path';
 import { findFontmake, buildWithFontmake } from '../server/fontmake.ts';
 import { checkFonts, nodeEngine, repoRoot, venvPython } from './helpers.ts';
 
-const outline = (m: Model, letter: string) => toSvgPath(m.byName[letter].contours);
+// The shape of a letter, wherever its sidebearing puts it. From phase 2 the spacing of
+// every letter follows the n counter, so a change to the n arch moves the o sideways
+// without changing its shape. Shapes are compared here, spacing in tests/spacing.test.ts.
+const outline = (m: Model, letter: string) => toSvgPath(translate(m.byName[letter].contours, -m.byName[letter].lsb, 0));
 const base = buildModel(defaultProject());
 
 /** What each parameter must move. `metrics` means the guides and the exported font metrics only. */
@@ -45,6 +48,11 @@ const EFFECT: Record<string, ('n' | 'o' | 'metrics')[]> = {
   'arch.shoulder': ['n'],
   'round.width': ['o'],
   'round.tensionOffset': ['o'],
+  // Phase 2: spacing moves letters, never their shapes.
+  'spacing.spaceRatio': [],
+  'spacing.depth': [],
+  'spacing.zoneOvershoot': [],
+  'spacing.wordSpace': [],
 };
 
 describe('n and o from parameters', () => {
@@ -143,7 +151,7 @@ describe('n and o from parameters', () => {
     expect(b.byName.n.parts[1].shape.contours).toEqual(a.byName.n.parts[1].shape.contours);
     buildModel(defaultProject(), cache);
     expect(cache.size).toBe(4); // nothing new
-    expect(toSvgPath(buildModel(defaultProject(), cache).byName.o.contours)).toBe(outline(base, 'o'));
+    expect(outline(buildModel(defaultProject(), cache), 'o')).toBe(outline(base, 'o'));
   });
 });
 

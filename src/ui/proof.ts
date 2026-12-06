@@ -1,0 +1,189 @@
+// The proof: real text set in the font itself (PLAN.md, "Workflow and interface").
+//
+// After an edit the current letters are compiled to an OTF in memory with opentype.js
+// (overlaps removed by the boolean engine, as an export does), loaded through the
+// FontFace API under a new family name, and swapped in. Builds never overlap: while
+// one runs, further edits wait and the next build takes the newest model. The target
+// is the proof showing an edit within 300 ms (phase 2, Done when).
+
+import type { BooleanEngine } from '../core/boolean.ts';
+import { toFontSource } from '../core/assemble.ts';
+import { buildOtf } from '../core/otf.ts';
+import { wordsFor } from '../core/words.ts';
+import type { State } from './state.ts';
+
+/** Waterfall sizes in points. The brief's size is added if it is not one of these. */
+const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36, 48, 72];
+
+/** First pause after an edit, so a burst of keystrokes or a scrub becomes one build. */
+const SETTLE_MS = 40;
+
+export interface ProofInfo {
+  /** performance.now() of the edit the proof now shows. */
+  forEdit: number;
+  /** performance.now() when that proof became visible. */
+  appliedAt: number;
+  family: string;
+  /** Time to compile and load the last build. */
+  buildMs: number;
+}
+
+export interface ProofElements {
+  root: HTMLElement;
+  text: HTMLTextAreaElement;
+  waterfall: HTMLElement;
+  size: HTMLInputElement;
+  leading: HTMLInputElement;
+  toggle: HTMLButtonElement;
+  status: HTMLElement;
+}
+
+interface Settings {
+  size: number | null; // null follows the brief
+  leading: number;
+  open: boolean;
+  /** Text typed by hand. Null means the generated word list. */
+  text: string | null;
+}
+
+/** A paragraph of words from the built-in list, in a fixed shuffled order. */
+export function proofText(letters: string[], count = 90): string {
+  const list = wordsFor(letters);
+  if (!list.length) return letters.join('');
+  const out: string[] = [];
+  let seed = 7;
+  for (let i = 0; i < count; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    out.push(list[seed % list.length]);
+  }
+  return out.join(' ');
+}
+
+export function createProof(els: ProofElements, getState: () => State, getEngine: () => Promise<BooleanEngine>, store: { get(k: string): string | null; set(k: string, v: string): void }) {
+  const info: ProofInfo = { forEdit: 0, appliedAt: 0, family: '', buildMs: 0 };
+  let generation = 0;
+  let current: FontFace | null = null;
+  let building = false;
+  let pendingEdit = 0;
+  let timer: number | undefined;
+  let lettersKey = '';
+
+  const read = (): Settings => {
+    let saved: Partial<Settings> = {};
+    try {
+      saved = JSON.parse(store.get('proof') ?? '{}');
+    } catch {
+      saved = {};
+    }
+    return {
+      size: typeof saved.size === 'number' && saved.size > 0 ? saved.size : null,
+      leading: typeof saved.leading === 'number' && saved.leading > 0 ? saved.leading : 1.35,
+      open: saved.open !== false,
+      text: typeof saved.text === 'string' ? saved.text : null,
+    };
+  };
+  const settings = read();
+  const save = () => store.set('proof', JSON.stringify(settings));
+
+  const size = () => settings.size ?? getState().project.brief.size;
+
+  const layout = () => {
+    els.root.classList.toggle('collapsed', !settings.open);
+    els.toggle.textContent = settings.open ? 'Hide' : 'Show';
+    const pt = size();
+    els.text.style.fontSize = `${pt}pt`;
+    els.text.style.lineHeight = String(settings.leading);
+    if (document.activeElement !== els.size) els.size.value = String(pt);
+    if (document.activeElement !== els.leading) els.leading.value = settings.leading.toFixed(2);
+    // Text: the hand-typed text, or words made of the letters that exist.
+    const letters = getState().model.letters.map((l) => l.name);
+    const key = letters.join('');
+    if (settings.text === null && (key !== lettersKey || !els.text.value)) els.text.value = proofText(letters);
+    lettersKey = key;
+    const sample = (els.text.value.split(/\n/)[0] || '').slice(0, 80);
+    const sizes = [...new Set([...SIZES, pt])].sort((a, b) => a - b);
+    els.waterfall.textContent = '';
+    for (const s of sizes) {
+      const row = document.createElement('div');
+      if (s === getState().project.brief.size) row.className = 'brief';
+      const label = document.createElement('span');
+      label.className = 'pt';
+      label.textContent = String(s);
+      const text = document.createElement('span');
+      text.className = 'sample';
+      text.textContent = sample;
+      text.style.fontSize = `${s}pt`;
+      text.style.fontFamily = els.text.style.fontFamily;
+      row.append(label, text);
+      els.waterfall.append(row);
+    }
+  };
+
+  const apply = (family: string) => {
+    els.text.style.fontFamily = `'${family}', var(--mono)`;
+    for (const el of els.waterfall.querySelectorAll<HTMLElement>('.sample')) el.style.fontFamily = els.text.style.fontFamily;
+  };
+
+  const build = async () => {
+    timer = undefined;
+    building = true;
+    const edit = pendingEdit;
+    const t0 = performance.now();
+    try {
+      const engine = await getEngine();
+      const bytes = buildOtf(toFontSource(getState().model), engine);
+      const family = `Proof ${++generation}`;
+      const face = new FontFace(family, bytes);
+      await face.load();
+      document.fonts.add(face);
+      apply(family);
+      if (current) document.fonts.delete(current);
+      current = face;
+      info.family = family;
+      info.forEdit = edit;
+      info.buildMs = performance.now() - t0;
+      info.appliedAt = performance.now();
+      els.status.textContent = `proof ${info.buildMs.toFixed(0)} ms`;
+      els.status.classList.remove('error');
+    } catch (e) {
+      els.status.textContent = `proof failed: ${(e as Error).message}`;
+    } finally {
+      building = false;
+      if (pendingEdit > edit) schedule(pendingEdit);
+    }
+  };
+
+  /** Ask for a new proof covering an edit made at `editAt` (performance.now()). */
+  const schedule = (editAt: number) => {
+    pendingEdit = Math.max(pendingEdit, editAt);
+    if (building || timer !== undefined) return;
+    timer = window.setTimeout(() => void build(), SETTLE_MS);
+  };
+
+  els.toggle.addEventListener('click', () => {
+    settings.open = !settings.open;
+    save();
+    layout();
+  });
+  const number = (input: HTMLInputElement, set: (v: number) => void) => {
+    input.addEventListener('input', () => {
+      const v = Number(input.value.trim().replace(',', '.'));
+      if (Number.isFinite(v) && v > 0) {
+        set(v);
+        save();
+        layout();
+      }
+    });
+    input.addEventListener('blur', () => layout());
+  };
+  number(els.size, (v) => (settings.size = v === getState().project.brief.size ? null : v));
+  number(els.leading, (v) => (settings.leading = v));
+  els.text.addEventListener('input', () => {
+    settings.text = els.text.value.trim() ? els.text.value : null;
+    save();
+    layout();
+  });
+
+  layout();
+  return { info, schedule, layout };
+}

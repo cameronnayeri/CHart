@@ -161,3 +161,129 @@ The plan asks for a list of what looks wrong at the end of each phase. These are
 - **Tension 0.** The o is right. The n reads as a ramp unless Apex shift comes down toward 0 and Join depth goes up toward 0.4, at which point it is a clean geometric n. The default apex shift suits the default tension and not this end of the range.
 - **Default n.** Apex shift 0.12 and Shoulder 0.42 were chosen against the o by eye in rendered tests. They are the two numbers most worth your opinion.
 - **The notch.** The outer edge leaves the stem about 60 units below its top at the defaults. Join thinning moves it.
+
+## Phase 2: spacing and live proof (6 Dec 2026)
+
+### Review notes from phase 1
+
+The session prompt's list of fixes still held its template placeholder, so there was nothing to fix before phase 2. Any notes from the phase 1 review are still open.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| `nnoonoon` stays even from stem weight 40 to 200 with no manual spacing, measured as gap areas within a tolerance set in this phase | Yes. 17 weights, 40 to 200 in steps of 10. Every gap is within 1.5 units of the ideal gap. The worst is 0.92 units (stem 140) and the largest spread inside one word is 1.23 units (stem 110). `tests/spacing-even.test.ts` prints the full table |
+| The proof updates within 300 ms of an edit | Yes. 44 to 51 ms after typing a value, 25 to 45 ms after the last step of a 40-step scrub, measured in Chromium (`tests/app-spacing.test.ts`). Each build compiles and loads the font in 3 to 6 ms. The rest is the 40 ms pause that merges a burst of edits into one build |
+
+### The gap-area tolerance: 1.5 font units
+
+**Decision.** A gap counts as even when its area, divided by the zone height, is within 1.5 font units of the ideal gap. The ideal gap is twice the target area: the space ratio times the n counter.
+
+**Why 1.5.** It is the rounding budget, worked out before anything was measured. Sidebearings are whole units, so each side can be up to half a unit from its exact value, which is one unit per gap. A compiled font rounds every point to a whole unit, which can move an edge by up to half a unit more. At 1000 units per em, 1.5 units is 0.11 pt at 72 pt and 0.02 pt at 12 pt. A tighter tolerance would fail on rounding alone. A looser one would hide a real fault in the engine.
+
+**How it is measured.** The test does not reuse the engine. At each weight it compiles the font the way the proof does (overlaps removed, points rounded), reads it back with opentype.js and sets `nnoonoon` by its advances. Then it measures every gap one font unit at a time, solving the curves exactly. It measures the n counter a second, independent way, with boolean operations. The engine scans flattened outlines with bands about 3 units tall, so the two methods share only the definition.
+
+**What this does and does not prove.** It proves that the engine does what it claims in the real compiled font, at every weight, with nothing set by hand. It does not prove the spacing looks right, because the definition of "even" is HT Letterspacer's. That judgement is made by eye, and the word strip renders at stem weights 40, 84 and 200 are the first evidence (see "For review by eye").
+
+The constant is `GAP_TOLERANCE` in `src/core/spacing.ts`. The rhythm strip also uses it: a gap further than this from the ideal is drawn in orange.
+
+### The area engine
+
+`src/core/spacing.ts` replaces the provisional rule. It ports the method from the HT Letterspacer tutorial, with these choices:
+
+- **Zone.** Baseline to x-height, extended at both ends by Zone overshoot. Zone overshoot is in font units, as the plan's parameter table says, and it defaults to the font's overshoot.
+- **Rows.** 160 bands across the zone (about 3.25 units each at the defaults), measured through their middles. A row never sits exactly on a zone edge, so a straight stem that fills the zone measures zero white, exactly.
+- **Depth.** A share of the x-height, 0.15 by default, as in HT Letterspacer. Depth is measured from the outermost ink inside the zone, not anywhere in the letter.
+- **Empty rows.** A row that misses the letter counts as white down to the depth. This covers the zone overshoot beside a flat-topped stem.
+- **Nonzero rule.** Rows are scanned on the raw overlapping parts, so no boolean operation runs on the live path.
+- **Target.** Space ratio × n counter area. HT Letterspacer's area parameter and its per-category factors are not used. One ratio tied to the counter is the plan's design, and categories arrive with capitals in phase 7.
+- **Not ported.** HT Letterspacer's polygon clean-up steps (its diagonal clamp and closing of open counters) are left out. Depth already stops open shapes from soaking up space, and none of the phase 2 letters has an open counter. Revisit with c, r and the diagonals in phases 3 and 5.
+
+**Sidebearings are whole units.** The engine computes exact values, then the model rounds the left sidebearing and the advance, as the font stores them. The live strip and the exported font are therefore the same font. The right sidebearing takes up the fraction of the letter width, which is not a whole number until the outline is rounded on export.
+
+### The n counter is followed, not sliced
+
+The first version took the white between the first two runs of ink on each row. At stem 40 the evenness test failed by 12 units. Near the top of the n, the notch where the arch leaves the stem is a separate white gap, and the engine had been counting it instead of the counter. The counter is now the widest enclosed white at half the x-height, followed up and down row by row while it stays connected. The notch is never counted. A test checks the counter against the boolean measurement at five weights (within 0.2%), and a notch case was added to the unit tests.
+
+### Default space ratio: 0.32
+
+Chosen so the n keeps the left sidebearing phase 1 gave it, a quarter of its counter width. At the defaults the n now has 69 and 58 and the o 37 on both sides. Phase 1's fixed shares gave 70, 66 and 39. The arch side came out tighter than the old rule guessed, because the shoulder already holds white. Space ratio is in the default view, as the plan asks, which makes eleven default parameters.
+
+### Word space
+
+`spacing.wordSpace`, in font units, defaults to 0.93 × counter width (260 at the defaults), the phase 1 rule. The plan says it starts as a ratio of the counter width and is editable. It is.
+
+### Side classes and where offsets are stored
+
+- The full table from the plan is in `SIDE_CLASSES` (all 26 letters), so phases 3 and 5 only add letters. The engine measures each class on its first member that exists. h is listed first in the ascender stem class, because it comes from the arch family and exists before b.
+- **Letter offsets** go where the project file already had a place for them: `letters.n.spacing.left`.
+- **Class offsets** go in a new key, `sideClasses: { "xstem-left": 6 }`. It is optional and absent when empty, so the file version stays 1 and older files open unchanged. No migration is needed. A unique side has no class to share, so its offset is stored on the letter.
+- The `spacing` section now keeps only known parameters, like the other sections. Nothing had ever been written there before.
+- Spacing parameters are font-wide. A letter offset on, say, the depth is stored but not read, because sides are measured per class and not per letter.
+
+### Drag convention: plain drag moves the class (departs from the plan)
+
+The plan says a sidebearing drag stores a letter offset, and a modifier key stores a class offset. That is the reverse of the plan's own rule for shapes: a plain drag edits the part and every letter that uses it, and Alt-drag edits this letter only. Two opposite rules in one app would be a trap. Spacing therefore follows the shape rule:
+
+- Drag: the side class (every letter whose side is built from the same part).
+- Alt-drag: this letter only.
+- Double-click: removes the class offset. Alt+double-click removes the letter offset.
+- Typing in the Sides rows of the panel sets the class value, as typing in any other row sets the shared value.
+
+Dragging away from the letter opens the space and dragging towards it closes it, on either side.
+
+### Hold: a letter is never narrower than its own ink
+
+If the target becomes smaller than the white a letter already holds, the engine would give negative sidebearings that overlap the next letter. This only happens with a space ratio far below its range, or a counter near zero. Following the phase 1 rule for generators, the sidebearings are then held so that the advance is never narrower than the ink, and the status line reports it in orange. The soft-range property tests needed this hold, at the low end of the space ratio and at extreme stem weights.
+
+### Rhythm strip
+
+There are two rows under the word strip, lined up with it. R toggles them.
+
+1. A slice through the text at half the x-height: stems and bowls as black bars, white between them. This is the plan's "stem and gap widths as alternating bars".
+2. The white between each pair of letters as the engine counts it, as bars against a line at the ideal. A bar off the line by more than the tolerance turns orange, which shows a hand-set offset or a hold at a glance. The gap under the cursor in the word strip turns blue.
+
+### Word line and control strings
+
+`src/core/words.ts` holds about 880 everyday English words, written for this app. The line under the rhythm strip draws as many as fit, filtered to the letters that exist. With n and o that is "no", "on" and "noon". Control strings (`nnxnn ooxoo`) are in from this phase as a Control button beside the strip text. They are one line of code and help judge the selected letter's spacing.
+
+### Live proof
+
+- The proof compiles the current letters with opentype.js, after removing overlaps with PathKit, exactly as Export OTF does. It loads them through FontFace under a new family name each time (`Proof 1`, `Proof 2`, and so on) and deletes the old face.
+- Builds never overlap. The first edit waits 40 ms, edits made during a build are covered by the next one, and every build takes the newest model.
+- Proof size defaults to the brief's size (10 pt). Size, line spacing, the open or closed state and hand-typed text are remembered per browser. They are viewing settings and are not saved in the project.
+- The default text is a fixed shuffle of the filtered word list. It updates when letters are added, unless you have typed your own text.
+- A letter that does not exist yet falls back to the interface's monospace font.
+- The waterfall shows sizes 8 to 72 pt. The brief's size is marked in blue.
+
+### Phase 1 tests that changed, and why
+
+None was deleted and none was loosened. The changes:
+
+- `tests/schema.test.ts`, "shows ten parameters by default in phase 1" became "shows eleven parameters by default in phase 2". The plan puts the space ratio in the default view. The list is otherwise the same.
+- `tests/schema.test.ts`, the level order now includes Spacing after Part. Spacing values are read after the letters are drawn.
+- `tests/letters.test.ts`, the outline comparison now measures each letter's shape from its own ink, not from its origin. Spacing now ties every letter to the n counter, so a join-depth change moves the o sideways by a unit without changing its shape. The test still asserts exactly which shapes each parameter changes. Spacing effects are tested separately in `tests/spacing.test.ts`. The four spacing parameters were added to its effect table (they change no shapes). The cache test's last line was changed to use the same comparison.
+- `tests/app.test.ts`, the per-parameter redraw test no longer hard-codes "join parameters do not redraw the o". Whether the o moves now depends on rounding (join depth +0.04 moves it by one unit, join thinning +0.04 does not). The test now asserts that the editor redraws exactly when the letter it shows changed in the model (shape, spacing or guides). Phase 1's check that every default-view parameter redraws the n stays, now also asserted against the model.
+
+One app bug was found this way: the console hook the browser tests use was set only after the project had loaded. It is now set before.
+
+### Performance
+
+A rebuild of n and o with nothing cached takes 0.37 ms, which scales to 4.8 ms at 26 letters (phase 1: 1 ms). Scanning for spacing costs about 0.15 ms per letter and is not cached yet. That is well inside the 16 ms budget. If phase 5 needs the time, the measures can be cached against the part cache keys. A rebuild plus redraw of every region takes 1.1 to 1.6 ms in Chromium.
+
+### Git
+
+The folder was not a git repository. It now is. The first commit is phases 0 and 1 exactly as found, and the second is phase 2. Commits are authored as Claude. Change `user.name` and `user.email` in the repository if you want your own name on later ones.
+
+### For review by eye
+
+Renders of `nnoonoon noon on no` at stem weights 40, 84 and 200, normal and white view, are in `build/review/` (not tracked by git).
+
+- **Rounds against straights.** At 84 the o has 37 a side and the n 69 and 58. In the renders `oo` reads a little tighter than `nn`. This is the depth (0.15) at work. Raising Depth toward 0.2 gives rounds more room.
+- **Bold.** At stem 200 the o gets 16 a side and `oo` nearly touches. HT Letterspacer behaves the same way at heavy weights. Phase 1's held shapes at 200 (shoulder, join, thin strokes) also show here.
+- **Light.** At stem 40 the spacing reads even and fairly open. That is the space ratio holding while the counter grows.
+- **The space ratio default (0.32).** It was set to keep phase 1's n. It is the main number worth your opinion.
+- **The drag convention.** Plain drag moves the class, Alt-drag moves the letter only. This departs from the plan (see above).
+- **The rhythm strip.** Check whether the second row (gap areas against the ideal line) reads at a glance, or whether the slice alone is enough.
+- **The white view (W).** The white the engine ignores, deeper than the depth, is shaded grey. Check that the grey is distinct enough from black in both themes.
+- **Word space.** It is 260 at the defaults. Judge it in the proof paragraph.
