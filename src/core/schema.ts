@@ -13,7 +13,7 @@
 
 export type Unit = 'units' | 'ratio' | 'degrees';
 export type Group = 'Font' | 'Traits' | 'Part' | 'Spacing';
-export type PartType = 'stem' | 'arch' | 'round';
+export type PartType = 'stem' | 'arch' | 'round' | 'crossbar';
 
 /** Reads another parameter's resolved value. Formulas may only read levels above their own. */
 export type Read = (id: string) => number;
@@ -40,7 +40,7 @@ export interface ParamDef {
   defaultView: boolean;
 }
 
-export const PART_TYPES: PartType[] = ['stem', 'arch', 'round'];
+export const PART_TYPES: PartType[] = ['stem', 'arch', 'round', 'crossbar'];
 
 /**
  * Default space ratio. Chosen so the n keeps the sidebearings phase 1 gave it (a
@@ -136,6 +136,22 @@ export const SCHEMA: ParamDef[] = [
     default: 0.4, soft: [0, 0.8], step: 0.01, defaultView: true,
   },
 
+  {
+    id: 'traits.aperture', group: 'Traits', label: 'Aperture', unit: 'ratio',
+    help: 'How open c and e are. The terminals sit this far round from the right: 0 closed, 1 straight up and down.',
+    default: 0.4, soft: [0.1, 0.9], step: 0.01, defaultView: true,
+  },
+  {
+    id: 'traits.terminalAngle', group: 'Traits', label: 'Terminal angle', unit: 'degrees',
+    help: 'Angle of the cut where an open stroke ends (c, e, r). 0 is level, as in a grotesque. On c and e, the same angle as the aperture (aperture × 90) cuts square across the stroke, as in a humanist.',
+    default: 0, soft: [-20, 80], step: 1, defaultView: true,
+  },
+  {
+    id: 'traits.terminalReach', group: 'Traits', label: 'Terminal reach', unit: 'ratio',
+    help: 'How far a stroke runs before it is cut. On the r: 0 ends the arm level with the top of the counter, 1 at the shoulder.',
+    default: 0.3, soft: [0.05, 0.7], step: 0.01, defaultView: false,
+  },
+
   // ---------- 3. Part: stem ----------
   {
     id: 'stem.weightOffset', group: 'Part', part: 'stem', label: 'Weight offset', unit: 'units',
@@ -182,6 +198,18 @@ export const SCHEMA: ParamDef[] = [
     id: 'round.tensionOffset', group: 'Part', part: 'round', label: 'Tension offset', unit: 'ratio',
     help: 'Makes the o squarer or rounder than the shared tension.',
     default: 0, soft: [-0.5, 0.5], step: 0.01, defaultView: false,
+  },
+
+  // ---------- 3. Part: crossbar ----------
+  {
+    id: 'crossbar.height', group: 'Part', part: 'crossbar', label: 'Height', unit: 'ratio',
+    help: 'Height of the middle of the bar, as a share of the x-height. The e bar sits above the middle.',
+    default: 0.56, soft: [0.45, 0.7], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'crossbar.weight', group: 'Part', part: 'crossbar', label: 'Weight', unit: 'ratio',
+    help: 'Thickness of the bar relative to the thin strokes (stem weight × contrast).',
+    default: 1, soft: [0.6, 1.4], step: 0.01, defaultView: false,
   },
 
   // ---------- Spacing (PLAN.md, "Spacing") ----------

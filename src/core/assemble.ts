@@ -1,24 +1,32 @@
 // Project to letters: resolve, generate, assemble, space.
 //
-// A letter is a recipe of parts. Phase 1 has two recipes, written out by hand:
-//   n  stem + arch
-//   o  round
-// Phase 3 turns recipes into data and adds mirror, rotate and clip.
+// A letter is a recipe of parts (recipes.ts). Each step resolves its values for the
+// letter, runs the part's generator (cached: a part is rebuilt only when its inputs
+// change), and places the result: next to the part before it, cut open (clip.ts), or
+// turned over (transform.ts). Spacing then reads the finished letters (spacing.ts).
 
-import { type Shape, bounds, pt } from './geometry.ts';
+import { type Shape, bounds } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
-import { GENERATORS, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
+import { GENERATORS, roundC, roundE, archR, type PartInputs, type PartShape } from './parts/index.ts';
+import { movePart, rotatePart } from './transform.ts';
+import { LETTERS, RECIPES, stepsOf } from './recipes.ts';
 import {
-  type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf,
+  type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf, zoneExtremes,
 } from './spacing.ts';
 import { type FontSource, type GlyphSource, notdef } from './font.ts';
 
+export { LETTERS };
+
 export interface PartInstance {
-  /** Unique within the letter, e.g. `stem`, `arch`. */
+  /** Unique within the letter, e.g. `stem`, `arch`, `arch2`. */
   key: string;
   type: PartType;
+  /** The resolved values the generator was given. */
+  inputs: Record<string, number>;
+  /** How the part was placed, when it was turned. */
+  transform?: 'rotate180';
   /** The part in glyph coordinates. */
   shape: PartShape;
   /** One-line measurements for the status line. */
@@ -79,9 +87,6 @@ export interface Model {
   limits: string[];
 }
 
-/** Letters this phase can build, in build order. */
-export const LETTERS = ['n', 'o'] as const;
-
 // ---------- part cache ----------
 // Generators are pure, so a part is rebuilt only when one of its inputs changed.
 
@@ -99,45 +104,26 @@ function generate<K extends PartType>(type: K, input: PartInputs[K], cache?: Par
   return shape;
 }
 
-function movePart(shape: PartShape, dx: number): PartShape {
-  if (dx === 0) return shape;
-  const mv = <T extends { x: number; y: number } | undefined>(p: T): T => (p ? (pt(p.x + dx, p.y) as T) : p);
-  const node = (n: PNode): PNode => ({ ...n, at: mv(n.at), in: mv(n.in), out: mv(n.out) });
-  return {
-    ...shape,
-    edges: shape.edges.map((e) => ({ ...e, nodes: e.nodes.map(node) })),
-    contours: shape.contours.map((c) => ({
-      start: mv(c.start),
-      segs: c.segs.map((s) => (s.kind === 'line' ? { kind: 'line', to: mv(s.to) } : { kind: 'cubic', c1: mv(s.c1), c2: mv(s.c2), to: mv(s.to) })),
-    })),
-  };
-}
-
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
 // ---------- recipes ----------
 
-interface Built {
-  parts: { key: string; type: PartType; shape: PartShape; measure: string }[];
+type Built = PartInstance[];
+
+/** Everything a stem, arch or round needs from the resolver, for one letter. */
+function stemInput(r: Resolver, top: number): PartInputs['stem'] {
+  return { weight: r.get('weight.stem') + r.get('stem.weightOffset'), bottom: 0, top, topCut: r.get('stem.topCut') };
 }
 
-function buildN(r: Resolver, cache?: PartCache): Built {
-  const X = r.get('metrics.xHeight');
-  const stemWeight = r.get('weight.stem') + r.get('stem.weightOffset');
-  const stemShape = generate('stem', { weight: stemWeight, bottom: 0, top: X, topCut: r.get('stem.topCut') }, cache);
-  const drawnStem = stemShape.edges[0].nodes[1].at.x; // weight after the generator's own limits
-  const stemTop = stemShape.edges[0].nodes[2].at.y;
-  const counter = r.get('arch.width');
-  const landing = r.get('weight.stem') * r.get('arch.landingWeight');
-  const thin = r.get('weight.stem') * r.get('weight.contrast');
-  const archShape = generate('arch', {
-    xHeight: X,
+function archInput(r: Resolver, stem: number, stemTop: number): PartInputs['arch'] {
+  return {
+    xHeight: r.get('metrics.xHeight'),
     overshoot: r.get('metrics.overshoot'),
-    stem: drawnStem,
+    stem,
     stemTop,
-    counter,
-    landing,
-    thin,
+    counter: r.get('arch.width'),
+    landing: r.get('weight.stem') * r.get('arch.landingWeight'),
+    thin: r.get('weight.stem') * r.get('weight.contrast'),
     shoulder: r.get('arch.shoulder'),
     apexShift: r.get('arch.apexShift'),
     tension: r.get('traits.tension'),
@@ -145,45 +131,140 @@ function buildN(r: Resolver, cache?: PartCache): Built {
     stress: r.get('traits.stressAngle'),
     joinDepth: r.get('traits.joinDepth'),
     joinThinning: r.get('traits.joinThinning'),
-  }, cache);
-  const foot = archShape.edges[0].nodes[0].at.x;
-  const innerFoot = archShape.edges[1].nodes[4].at.x;
-  const apexOut = archShape.edges[0].nodes[2].at, apexIn = archShape.edges[1].nodes[2].at;
-  return {
-    parts: [
-      { key: 'stem', type: 'stem', shape: stemShape, measure: `weight ${fmt(drawnStem)}` },
-      {
-        key: 'arch', type: 'arch', shape: archShape,
-        measure: `counter ${fmt(innerFoot - drawnStem)}  ·  top ${fmt(apexOut.y - apexIn.y)}  ·  landing ${fmt(foot - innerFoot)}`,
-      },
-    ],
   };
 }
 
-function buildO(r: Resolver, cache?: PartCache): Built {
-  const side = r.get('weight.stem') * r.get('weight.curveWeight');
-  const thin = r.get('weight.stem') * r.get('weight.contrast');
-  const shape = generate('round', {
+function roundInput(r: Resolver): PartInputs['round'] {
+  return {
     xHeight: r.get('metrics.xHeight'),
     overshoot: r.get('metrics.overshoot'),
     counter: r.get('round.width'),
-    side,
-    thin,
+    side: r.get('weight.stem') * r.get('weight.curveWeight'),
+    thin: r.get('weight.stem') * r.get('weight.contrast'),
     tension: r.get('traits.tension') + r.get('round.tensionOffset'),
     agreement: r.get('traits.agreement'),
     stress: r.get('traits.stressAngle'),
     bias: r.get('traits.bias'),
-  }, cache);
-  const [o, i] = shape.edges;
-  return {
-    parts: [{
-      key: 'round', type: 'round', shape,
-      measure: `counter ${fmt(i.nodes[0].at.x - i.nodes[2].at.x)}  ·  sides ${fmt(o.nodes[0].at.x - i.nodes[0].at.x)}  ·  top ${fmt(o.nodes[1].at.y - i.nodes[3].at.y)}  ·  bottom ${fmt(i.nodes[1].at.y - o.nodes[3].at.y)}`,
-    }],
   };
 }
 
-const RECIPES: Record<(typeof LETTERS)[number], (r: Resolver, cache?: PartCache) => Built> = { n: buildN, o: buildO };
+/** Cache a cut part by its inputs, like the generators. */
+function cached<I extends object>(kind: string, f: (i: I) => PartShape, input: I, cache?: PartCache): PartShape {
+  if (!cache) return f(input);
+  const key = kind + '|' + Object.values(input).join(',');
+  let shape = cache.get(key);
+  if (!shape) {
+    if (cache.size > 2000) cache.clear();
+    shape = f(input);
+    cache.set(key, shape);
+  }
+  return shape;
+}
+
+function measureOf(type: PartType, shape: PartShape): string {
+  if (type === 'stem') {
+    const n = shape.edges[0].nodes;
+    return `weight ${fmt(n[1].at.x - n[0].at.x)}`;
+  }
+  if (type === 'crossbar') {
+    const n = shape.edges[0].nodes;
+    return `weight ${fmt(n[2].at.y - n[1].at.y)}  ·  length ${fmt(n[1].at.x - n[0].at.x)}`;
+  }
+  if (type === 'arch') {
+    const o = shape.edges[0].nodes, i = shape.edges[1].nodes;
+    const apexOut = o.find((n) => n.name === 'outer.apex')!.at, apexIn = i.find((n) => n.name === 'inner.apex')!.at;
+    if (shape.variant) return `top ${fmt(apexOut.y - apexIn.y)}`;
+    const foot = o[0].at.x, innerFoot = i[4].at.x, stemRight = i[1].at.x;
+    return `counter ${fmt(innerFoot - stemRight)}  ·  top ${fmt(apexOut.y - apexIn.y)}  ·  landing ${fmt(foot - innerFoot)}`;
+  }
+  const o = shape.edges[0].nodes, i = shape.edges[1].nodes;
+  const get = (e: typeof o, name: string) => e.find((n) => n.name === name)?.at;
+  const oTop = get(o, 'outer.top')!, iTop = get(i, 'inner.top')!, oBottom = get(o, 'outer.bottom')!, iBottom = get(i, 'inner.bottom')!;
+  const oLeft = get(o, 'outer.left')!, iLeft = get(i, 'inner.left')!;
+  const sides = `left ${fmt(iLeft.x - oLeft.x)}`;
+  if (shape.variant) return `${sides}  ·  top ${fmt(oTop.y - iTop.y)}  ·  bottom ${fmt(iBottom.y - oBottom.y)}`;
+  const iRight = get(i, 'inner.right')!;
+  return `counter ${fmt(iRight.x - iLeft.x)}  ·  sides ${fmt(iLeft.x - oLeft.x)}  ·  top ${fmt(oTop.y - iTop.y)}  ·  bottom ${fmt(iBottom.y - oBottom.y)}`;
+}
+
+/** Run a letter's steps. Parts are drawn from x = 0; spacing places the letter later. */
+function build(letter: string, r: Resolver, cache?: PartCache): Built {
+  const X = r.get('metrics.xHeight');
+  const out: Built = [];
+  const placed = new Map<string, { shape: PartShape; type: PartType }>();
+  // Arches always leave an x-height stem, whatever stem the letter has, so the h arch
+  // is the n arch exactly.
+  const xStem = generate('stem', stemInput(r, X), cache);
+  const xStemTop = xStem.edges[0].nodes[2].at.y;
+  for (const step of stepsOf(letter)) {
+    let shape: PartShape;
+    let inputs: Record<string, number>;
+    if (step.part === 'stem') {
+      const input = stemInput(r, step.top === 'ascender' ? r.get('metrics.ascender') : X);
+      shape = generate('stem', input, cache);
+      inputs = { ...input };
+    } else if (step.part === 'arch') {
+      // The stem this arch leaves: a stem, or the landing stem of an earlier arch.
+      const from = placed.get(step.on)!;
+      let leave: number, at: number;
+      if (from.type === 'stem') {
+        const n = from.shape.edges[0].nodes;
+        at = n[0].at.x;
+        leave = n[1].at.x - n[0].at.x;
+      } else {
+        const o = from.shape.edges[0].nodes, i = from.shape.edges[1].nodes;
+        at = i[i.length - 1].at.x; // inner foot: left edge of the landing stem
+        leave = o[0].at.x - at; // outer foot minus inner foot
+      }
+      const input = archInput(r, leave, xStemTop);
+      if (step.clip === 'r') {
+        const cut = { ...input, reach: r.get('traits.terminalReach'), terminalAngle: r.get('traits.terminalAngle') };
+        shape = cached('arch.r', archR, cut, cache);
+        inputs = cut;
+      } else {
+        shape = generate('arch', input, cache);
+        inputs = { ...input };
+      }
+      shape = movePart(shape, at);
+    } else if (step.part === 'round') {
+      const input = roundInput(r);
+      inputs = { ...input };
+      if (step.clip === 'c') {
+        const cut = { ...input, aperture: r.get('traits.aperture'), terminalAngle: r.get('traits.terminalAngle') };
+        shape = cached('round.c', roundC, cut, cache);
+        inputs = cut;
+      } else if (step.clip === 'e') {
+        const barBottom = X * r.get('crossbar.height') - (r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight')) / 2;
+        const cut = { ...input, aperture: r.get('traits.aperture'), terminalAngle: r.get('traits.terminalAngle'), barBottom };
+        shape = cached('round.e', roundE, cut, cache);
+        inputs = cut;
+      } else shape = generate('round', input, cache);
+    } else {
+      // A crossbar across a round: from the middle of its left stroke to the middle of its right.
+      const across = placed.get(step.across)!.shape;
+      const o = across.edges[0].nodes, i = across.edges[1].nodes;
+      const left = o.find((n) => n.name === 'outer.left')!.at.x, innerLeft = i.find((n) => n.name === 'inner.left')!.at.x;
+      const right = Math.max(...o.map((n) => n.at.x));
+      const side = innerLeft - left;
+      const weight = r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight');
+      // Held so the bar stays inside the counter, the same hold the e's cut applies.
+      const iTop = i.find((n) => n.name === 'inner.top')!.at.y;
+      const eye = o[0].at.y; // where the round was cut, under the bar
+      const input = { x0: left + side / 2, x1: right - side / 2, y: Math.min(eye + weight / 2, iTop - weight / 2 - 1), weight };
+      shape = generate('crossbar', input, cache);
+      inputs = { ...input };
+    }
+    placed.set(step.key, { shape, type: step.part });
+    out.push({ key: step.key, type: step.part, shape, inputs, measure: measureOf(step.part, shape) });
+  }
+  const recipe = RECIPES[letter];
+  if ('transform' in recipe) {
+    // Turn the whole letter over about the middle of its black and of the x-height.
+    const b = bounds(out.flatMap((p) => p.shape.contours));
+    return out.map((p) => ({ ...p, shape: rotatePart(p.shape, (b.xMin + b.xMax) / 2, X / 2), transform: recipe.transform }));
+  }
+  return out;
+}
 
 // ---------- model ----------
 
@@ -195,9 +276,9 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   // 1. Draw every letter at its own origin.
   const drawn = LETTERS.map((name) => {
     const r = project.letters[name]?.offsets ? createResolver(project, name) : font;
-    const built = RECIPES[name](r, cache);
-    for (const p of built.parts) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
-    const contours = built.parts.flatMap((p) => p.shape.contours);
+    const built = build(name, r, cache);
+    for (const p of built) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
+    const contours = built.flatMap((p) => p.shape.contours);
     return { name, built, contours, box: bounds(contours) };
   });
 
@@ -213,7 +294,8 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   const ys = rows(zone.bottom, zone.top, ROWS);
   const measured = new Map<string, Record<Side, SideMeasure>>(drawn.map((d) => {
     const runs = scanRows(d.contours, ys);
-    return [d.name, { left: measureFromRows(runs, ys, 'left', depth), right: measureFromRows(runs, ys, 'right', depth) }];
+    const exact = zoneExtremes(d.contours, zone);
+    return [d.name, { left: measureFromRows(runs, ys, 'left', depth, exact.min), right: measureFromRows(runs, ys, 'right', depth, exact.max) }];
   }));
 
   // 3. Each side takes its class's value, measured on the first member that exists,
@@ -232,20 +314,21 @@ export function buildModel(project: Project, cache?: PartCache): Model {
     const L = side('left'), R = side('right');
     // Hold: a letter is never narrower than its own ink, so it cannot overlap the
     // next copy of itself. Only reached when the space ratio is far below its range.
-    const short = -(L.total + (own.left.extreme - box.xMin) + R.total + (box.xMax - own.right.extreme));
+    const short = -(L.total - (own.left.extreme - box.xMin) + R.total - (box.xMax - own.right.extreme));
     if (short > 0) {
       L.total += short / 2;
       R.total += short / 2;
       limits.push(`${name} spacing: sidebearings held so the letter does not overlap itself`);
     }
     // A sidebearing is measured from the outermost ink in the zone; the font measures
-    // it from the outermost ink anywhere. They differ only for letters reaching outside the zone.
+    // it from the outermost ink anywhere (the bounding box). Where the letter reaches
+    // further outside the zone (a hook, say), the font's sidebearing is that much smaller.
     const width = box.xMax - box.xMin;
-    const lsb = Math.round(L.total + (own.left.extreme - box.xMin));
-    // Rounding must not undo the hold.
-    const advance = Math.max(Math.round(lsb + width + R.total + (box.xMax - own.right.extreme)), short > 0 ? Math.ceil(width) : -Infinity);
+    const lsb = Math.round(L.total - (own.left.extreme - box.xMin));
+    // Rounding must not undo the hold, nor push a letter that just clears it under its ink.
+    const advance = Math.max(Math.round(lsb + width + R.total - (box.xMax - own.right.extreme)), short > -1 ? Math.ceil(width) : -Infinity);
     const dx = lsb - box.xMin;
-    const parts: PartInstance[] = built.parts.map((p) => ({ ...p, shape: movePart(p.shape, dx) }));
+    const parts: PartInstance[] = built.map((p) => ({ ...p, shape: movePart(p.shape, dx) }));
     const { total: _l, ...left } = L;
     const { total: _r, ...right } = R;
     return {

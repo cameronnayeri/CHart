@@ -3,7 +3,10 @@
 // combinations. No invalid numbers, no inverted shapes, no stroke under the minimum.
 
 import { describe, expect, it } from 'vitest';
-import { arch, round, stem, NODE_NAMES, type ArchInput, type RoundInput, type StemInput } from '../src/core/parts/index.ts';
+import {
+  arch, round, stem, crossbar, roundC, roundE, archR, nodeNames,
+  type ArchInput, type RoundInput, type StemInput, type CrossbarInput, type RoundCInput, type RoundEInput, type ArchRInput,
+} from '../src/core/parts/index.ts';
 import { bounds, shapeArea } from '../src/core/geometry.ts';
 import { checkPart, rng, strokeThickness, MIN_STROKE } from './part-checks.ts';
 
@@ -45,12 +48,12 @@ function suite<I extends object>(name: string, gen: (i: I) => ReturnType<typeof 
 
     it('has the same named nodes in the same order for any input', () => {
       const names = (s: ReturnType<typeof stem>) => s.edges.flatMap((e) => e.nodes.map((n) => n.name));
-      expect(names(gen(base))).toEqual([...NODE_NAMES[gen(base).type]]);
+      expect(names(gen(base))).toEqual([...nodeNames(gen(base))]);
       const rand = rng(7);
       for (let i = 0; i < 50; i++) {
         const input = { ...base };
         for (const k of keys) (input[k] as number) = ranges[k][0] + (ranges[k][1] - ranges[k][0]) * (rand() * 3 - 1);
-        expect(names(gen(input))).toEqual([...NODE_NAMES[gen(base).type]]);
+        expect(names(gen(input))).toEqual([...nodeNames(gen(base))]);
       }
     });
 
@@ -92,6 +95,60 @@ function suite<I extends object>(name: string, gen: (i: I) => ReturnType<typeof 
 suite('stem generator', stem, STEM, STEM_RANGE);
 suite('arch generator', arch, ARCH, ARCH_RANGE);
 suite('round generator', round, ROUND, ROUND_RANGE);
+
+// Phase 3: the crossbar, and the clipped parts of c, e and r. A clipped part is the
+// part's generator followed by a cut, so every input of the part is swept again
+// together with the inputs of the cut.
+const CROSSBAR: CrossbarInput = { x0: 45, x1: 450, y: 280, weight: 70 };
+const CROSSBAR_RANGE: Record<keyof CrossbarInput, [number, number]> = { x0: [0, 100], x1: [200, 700], y: [200, 400], weight: [6, 264] };
+const CUT_RANGE = { aperture: [0.1, 0.9] as [number, number], terminalAngle: [-20, 80] as [number, number] };
+const ROUND_C: RoundCInput = { ...ROUND, aperture: 0.4, terminalAngle: 0 };
+const ROUND_E: RoundEInput = { ...ROUND, aperture: 0.4, terminalAngle: 0, barBottom: 245 };
+const ARCH_R: ArchRInput = { ...ARCH, reach: 0.3, terminalAngle: 0 };
+suite('crossbar generator', crossbar, CROSSBAR, CROSSBAR_RANGE);
+suite('c: round clipped at the aperture', roundC, ROUND_C, { ...ROUND_RANGE, ...CUT_RANGE });
+suite('e: round clipped under the bar and at the aperture', roundE, ROUND_E, { ...ROUND_RANGE, ...CUT_RANGE, barBottom: [230, 330] });
+suite('r: arch clipped with a terminal', archR, ARCH_R, { ...ARCH_RANGE, reach: [0.05, 0.7], terminalAngle: [-20, 80] });
+
+describe('clipped parts', () => {
+  it('open the c wider as the aperture rises', () => {
+    const gap = (a: number) => {
+      const s = roundC({ ...ROUND_C, aperture: a });
+      const o = s.edges[0].nodes;
+      return o[0].at.y - o[o.length - 1].at.y; // top terminal above bottom terminal, on the outer edge
+    };
+    expect(gap(0.6)).toBeGreaterThan(gap(0.4));
+    expect(gap(0.4)).toBeGreaterThan(gap(0.2));
+  });
+
+  it('cut level at terminal angle 0 and tilt with it', () => {
+    const s = roundC(ROUND_C);
+    const o = s.edges[0].nodes, i = s.edges[1].nodes;
+    expect(o[0].at.y).toBeCloseTo(i[i.length - 1].at.y, 6); // top cut level
+    expect(o[o.length - 1].at.y).toBeCloseTo(i[0].at.y, 6); // bottom cut level
+    const t = roundC({ ...ROUND_C, terminalAngle: 30 });
+    const to = t.edges[0].nodes, ti = t.edges[1].nodes;
+    expect(to[0].at.y).toBeGreaterThan(ti[ti.length - 1].at.y); // the outer corner is higher: the cut tilts toward the stroke's perpendicular
+  });
+
+  it('put the e cut exactly under the bar', () => {
+    const s = roundE(ROUND_E);
+    expect(s.edges[0].nodes[0].at.y).toBeCloseTo(245, 6);
+    expect(s.edges[1].nodes[s.edges[1].nodes.length - 1].at.y).toBeCloseTo(245, 6);
+  });
+
+  it('keep less of the round than the round, and the c less than the e', () => {
+    const full = shapeArea(round(ROUND).contours);
+    const c = shapeArea(roundC(ROUND_C).contours), e = shapeArea(roundE(ROUND_E).contours);
+    expect(c).toBeLessThan(e);
+    expect(e).toBeLessThan(full);
+  });
+
+  it('end the r further from the apex as the reach rises', () => {
+    const end = (reach: number) => archR({ ...ARCH_R, reach }).edges[0].nodes[0].at.y;
+    expect(end(0.5)).toBeLessThan(end(0.2));
+  });
+});
 
 describe('stem', () => {
   it('is a rectangle of the asked weight between its two lines', () => {

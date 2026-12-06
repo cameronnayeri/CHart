@@ -287,3 +287,99 @@ Renders of `nnoonoon noon on no` at stem weights 40, 84 and 200, normal and whit
 - **The rhythm strip.** Check whether the second row (gap areas against the ideal line) reads at a glance, or whether the slice alone is enough.
 - **The white view (W).** The white the engine ignores, deeper than the depth, is shaded grey. Check that the grey is distinct enough from black in both themes.
 - **Word space.** It is 260 at the defaults. Judge it in the proof paragraph.
+
+## Phase 3: propagation and offsets (6 Dec 2026)
+
+### Review notes from phase 2
+
+None were given before this phase started. The phase 2 list under "For review by eye" is still open.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| Widening the n arch updates h, m, r, u in the same frame | Yes. In the core, one rebuild gives every arch the new width (`tests/propagation.test.ts`). On screen, the letter cells of n h m r u have redrawn by the time the input event returns, with no waiting (`tests/app-letters.test.ts`) |
+| The m keeps its offset | Yes. With -70 on the m, widening the n arch from 280 to 300 takes the m from 210 to 230. Tested in the core and through the panel |
+| Removing the offset restores inheritance | Yes. The m's arches return to the shared width and the project holds no letter data. Tested in the core and through the Letter group's reset |
+| Tests cover the resolution order | Yes. `tests/resolve.test.ts`, "resolution order": default or formula, then part adjustment, then letter offset; a letter offset on a level above reaching only that letter's formulas; reset removing only the offset |
+
+### Recipes are data
+
+`src/core/recipes.ts` lists each letter's steps: stem (to the x-height or the ascender), arch (leaving a stem or the landing stem of an earlier arch, optionally clipped), round (optionally clipped), crossbar (across a round). A recipe can instead be another letter turned over: `u: { from: 'n', transform: 'rotate180' }`. `assemble.ts` reads the steps. Every letter resolves its own values, so an offset on the m reaches only the m's parts.
+
+The arch always leaves an x-height stem, even on the h, so the h arch is the n arch exactly (the same cached shape).
+
+### The u is the n turned 180 degrees
+
+As the plan says. Its left side is the n's landing curve turned over, not a straight stem. See the side-class change below.
+
+### Clipping: c, e and r
+
+`src/core/parts/clip.ts`. The part's own generator runs, then its edges are cut with a straight line, and the kept curves are split exactly (de Casteljau), so they stay monotone and nodes stay at extremes. Each clipped part has its own fixed node list (`ROUND_C_NODES`, `ROUND_E_NODES`, `ARCH_R_NODES`), and `nodeNames()` returns the right one.
+
+- **Aperture** (new trait, default view, 0.4): the c and e terminals sit at aperture × 90 degrees round from the right, on the outer edge.
+- **Terminal angle** (new trait, default view, 0 degrees): the cut's angle. 0 is level (grotesque). On the c and e the cut tilts toward the stroke's perpendicular as it rises, and an angle equal to aperture × 90 cuts square across (humanist). The plan's "degrees, or perpendicular" is therefore one number. A separate "perpendicular" switch would only matter once the aperture moves often, so it can wait for the treatments in phase 5.
+- **Terminal reach** (new trait, Show: all, 0.3): how far the r's arm runs, from level with the top of the counter (0) down to the shoulder (1). It is measured against the inner edge, so a level cut always finds both edges. My first version measured it from the outer apex, and a level cut at the default missed the counter.
+- **The e** is the round cut level under the crossbar and open at the aperture below. When the bar sits low enough that the cut falls below the bowl's widest point, the outer curve keeps the right extreme. To keep one node list either way, the e has a `side` node: the right extreme when the cut is below it, the midpoint of the curve from the cut to the top when the cut is above. Hand edits on `side` (phase 4) will jump if the bar crosses that point. Revisit in phase 4.
+- **Holds.** A cut that cannot be made as asked is held and named in the status line, in this order: the aperture is held to where both edges reach (a tilted stress moves the inner extremes); a cut that would run through the stroke it ends is made square across; then the aperture is held at 45 degrees; and, as a last resort far outside any design, a narrow opening is cut at the right extremes. The r's last resort searches for the nearest clean cut. The property tests run 3000 random combinations inside the ranges and 3000 outside for each clipped part. No hold fires at the defaults.
+
+### Crossbar arrived early
+
+The plan puts the crossbar generator in phase 5, but the e needs it now. It is a plain rectangle (`crossbar.height` 0.56 of the x-height, `crossbar.weight` 1.0 × the thin stroke). Overhang and angled ends come with f and t.
+
+### Starting offsets stay in phase 5 (as planned)
+
+The plan's default offsets (m arches narrower than the n, r narrower, u slightly narrower, c narrower than o) are "starting offsets" written into a new font by the presets of phase 5. I first built them as a built-in level between part and letter. That broke the plan's own worked example: delete the m's -70 and it returns to the n, not to something narrower. It also hid offsets the user never set, so I removed it. Until phase 5, every letter takes its parts exactly. **The m and r are therefore as wide as their n arches.** Give them offsets by hand to judge the narrower versions.
+
+### Letter offsets in the interface
+
+- **Edit: all letters / Edit: m only.** A button at the top of the panel sets what typing changes: the shared value, or the selected letter's own. In letter scope every row shows the letter's value, with what it inherits in grey. A row is marked when the letter carries an offset, and reset removes the offset. Spacing parameters are font-wide, so they are hidden in letter scope. The plan described Alt-drag for this on nodes. A typed number has no drag, so the scope button does the same job for values.
+- **Letter group.** Every offset the selected letter carries is listed here, editable and resettable in either scope.
+- **Marks in the letter grid.** A dark border marks the letters the last edit changed, in shape or in spacing, by comparing each letter before and after. An orange letter name marks a letter that carries its own offsets. The selected letter keeps its blue border.
+- **Overlay (O).** Related letters are drawn as orange outlines from the same origin: n h u, o c e, m n, r n, and later b d p q and i l.
+
+### Side-class change: u is measured on itself (departs from the plan)
+
+The plan puts u's left side in the x-height stem class with n m r i j p. The u here is the n turned over, so its left side is the n's landing curve, which holds about 11 units more white than a stem. Sharing the n's stem value left every gap before a u 11 units loose (found by measuring every pair, see below). The u's left side is now measured on the u. Its right side stays in the stem class with i l d q, because it is the n's straight stem turned over.
+
+### A sidebearing bug from phase 2, fixed
+
+Phase 2 placed each letter using the difference between its outermost ink inside the zone and its bounding box, but with the sign reversed. For n and o the two are the same, so nothing showed. The c and r have sharp terminal corners that the 3-unit rows can miss, which put up to 2.4 extra units after them. The engine now also takes the exact outermost point inside the zone from the nodes and curve extremes (`zoneExtremes`), and the placement uses the right sign.
+
+### A new test: every pair of letters at the default weight
+
+`tests/spacing-even.test.ts` now also measures all 64 pairs of the eight letters, the same independent way as the phase 2 check, against the same 1.5-unit tolerance. Every pair now passes. This test caught the u. The phase 2 evenness table is unchanged.
+
+### Phase 1 and 2 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/schema.test.ts`: the default view is now the plan's thirteen (the list adds aperture and terminal angle).
+- `tests/project.test.ts`: the plan's example file keeps `aperture: 0.4` now that the parameter exists. The old comment said it would arrive "with the letters that use it".
+- `tests/letters.test.ts`:
+  - The new parameters are in the effect table; none changes the n or the o.
+  - The cache test used to count three cached parts. There are now eight letters, so it checks by kind instead: a round change rebuilds the rounds of o, c and e and the bar across the e, and nothing else.
+  - The OTF export now has every letter of the phase, n and o first.
+- `tests/part-checks.ts`: node lists come from `nodeNames()`, so clipped parts are checked against their own lists. The full-round checks (a clockwise counter inside the outer edge) apply to unclipped rounds only. A straight part's thickness is its narrower extent, which the crossbar needs (for a stem it is still the weight).
+- `tests/parts.test.ts`: the node-name check uses `nodeNames()`. New suites for the crossbar and the three clipped parts were added.
+- `tests/app.test.ts`:
+  - The grid now shows every letter, not two.
+  - Show: all lists the parts the n reads (the crossbar is the e's).
+  - The per-parameter test now runs over every letter, not just n and o. The word strip has to redraw exactly when its n or o changed, and every default-view parameter has to reach some letter. Aperture and terminal angle reach c, e and r, not n.
+- `tests/app-spacing.test.ts`: the proof text and word line are checked against whatever letters exist, not only n and o. The x-height stem class no longer lists u.
+- `tests/spacing.test.ts`: the same class change.
+
+### Performance
+
+A rebuild of all eight letters with nothing cached takes 1.5 ms, which scales to 4.8 ms at 26 letters. A rebuild plus redraw of every region in Chromium takes 1.8 ms (median). Telling which letters an edit changed compares every letter's outline before and after, which is cheap at eight letters. If it shows at 26 letters, compare cached part identities instead.
+
+### For review by eye
+
+Renders are in `build/review/` (not tracked by git): `letters-*.png` and `words-*.png` at stem weights 40, 84 and 200, the editor for e, c, r, m, u and h, the n overlay, and the whole app.
+
+- **m and r widths.** Both are as wide as the n arch until the phase 5 starting offsets arrive. Try Edit: m only with arch width around 240, and r around 200.
+- **c and e terminals.** The default is level cuts at aperture 0.4. Try terminal angle 36 (square across) and aperture 0.5 to 0.6 for a humanist feel.
+- **The e bar.** It is at 0.56 of the x-height, as thick as the thin strokes. The opening under it, at the default aperture, is the number to judge.
+- **The r arm.** Terminal reach 0.3 ends the arm level with a point a little below the top of the counter. The r's right side is spaced by area (4 units), so `rn` sits close; judge it in the proof.
+- **u.** It is the n turned over, so its top-left is the n's flat stem foot and its bottom-right is the n's notch turned over. A real u usually has a spur and no notch. That is a recipe question for later.
+- **Bold (200).** c and e keep their shapes but the openings get small. The phase 1 held shapes still show on the arches.

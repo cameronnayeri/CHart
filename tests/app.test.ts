@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { createApi } from '../server/api.ts';
 import { SCHEMA } from '../src/core/schema.ts';
+import { LETTERS } from '../src/core/assemble.ts';
 import { repoRoot, tryPlaywright } from './helpers.ts';
 
 const pw = tryPlaywright();
@@ -52,7 +53,7 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it('opens on the n with the default parameters, the word strip and both letters', async () => {
     expect(await page.locator('.row').count()).toBe(SCHEMA.filter((d) => d.defaultView).length);
     expect(await page.inputValue('#strip-text')).toBe('nnoonon');
-    expect(await page.locator('.cell').count()).toBe(2);
+    expect(await page.locator('.cell').count()).toBe(LETTERS.length); // phase 1 had n and o
     expect(await page.locator('.cell.selected').getAttribute('data-letter')).toBe('n');
     expect(await page.textContent('#status-left')).toContain('width 448');
     expect(errors).toEqual([]);
@@ -74,18 +75,21 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it.each(SCHEMA.filter((d) => d.defaultView).map((d) => [d.id, d] as const))('typing a new %s redraws the letters that read it and the word strip, at once', async (id, def) => {
     const from = Number(await field(id).inputValue());
     const to = Number((from + def.step * 4).toFixed(4));
+    // From phase 3 every letter is checked, not only n and o, and the word strip
+    // (`nnoonon`) has to redraw exactly when its n or o changed. Every default-view
+    // parameter has to reach at least one letter.
+    let reached = false;
     try {
-      for (const letter of ['n', 'o']) {
+      for (const letter of LETTERS) {
         await page.click(`[data-letter="${letter}"]`);
-        const before = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter) };
+        const before = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter), words: (await letterState('n')) + (await letterState('o')) };
         await field(id).fill(String(to));
         // No waiting: the redraw happens inside the input event.
-        const after = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter) };
+        const after = { editor: await canvasData('editor'), strip: await canvasData('strip-canvas'), letter: await letterState(letter), words: (await letterState('n')) + (await letterState('o')) };
         expect(after.editor !== before.editor, `${letter} editor after ${id} = ${to}`).toBe(after.letter !== before.letter);
-        // Every default-view parameter reaches the n: its shape, its spacing or its guides.
-        if (letter === 'n') expect(after.letter, `n after ${id} = ${to}`).not.toBe(before.letter);
+        reached ||= after.letter !== before.letter;
         // The strip fits ascender to descender, so even those two move it.
-        expect(after.strip, `word strip after ${id} = ${to}`).not.toBe(before.strip);
+        expect(after.strip !== before.strip, `word strip after ${id} = ${to}`).toBe(after.words !== before.words);
         expect(await page.locator(`.row[data-id="${id}"]`).getAttribute('class')).toContain('changed');
         await page.click(`.row[data-id="${id}"] .reset`);
         expect(await field(id).inputValue()).toBe(from.toFixed(def.step >= 1 ? 0 : 2));
@@ -94,6 +98,7 @@ describe.skipIf(!pw)('the app in a browser', () => {
     } finally {
       await page.click('[data-letter="n"]');
     }
+    expect(reached, `${id} reaches a letter`).toBe(true);
   });
 
   it('steps with the arrow keys, ten at a time with Shift, and scrubs by dragging the name', async () => {
@@ -119,7 +124,7 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it('shows every parameter with Show: all, and the parts of the selected letter', async () => {
     await page.click('#show-all');
     const ids = (await page.locator('.row').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.id))) as string[];
-    expect(ids).toEqual(SCHEMA.filter((d) => d.part !== 'round').map((d) => d.id));
+    expect(ids).toEqual(SCHEMA.filter((d) => !d.part || d.part === 'stem' || d.part === 'arch').map((d) => d.id)); // the parts the n reads
     await page.click('[data-letter="o"]');
     const forO = (await page.locator('.row').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.id))) as string[];
     expect(forO).toEqual(SCHEMA.filter((d) => !d.part || d.part === 'round').map((d) => d.id));

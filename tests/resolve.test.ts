@@ -97,3 +97,57 @@ describe('resolver', () => {
     expect(p.weight.contrast).toBe(0.3);
   });
 });
+
+// Phase 3: the order every value resolves in, from the schema to one letter.
+//
+//   default (number or formula of the levels above)
+//   + part adjustment          every letter using the part
+//   + letter offset            one letter
+//
+// The plan's starting offsets (m narrower than n, ...) are ordinary letter offsets that
+// the presets of phase 5 will write into a new font, so they need no level of their own.
+describe('resolution order', () => {
+  it('applies the levels in order, each on top of the one before', () => {
+    let p = setValue(defaultProject(), 'proportion.counterWidth', 300); // level 1
+    p = setValue(p, 'arch.width', 320); // level 3: +20 on the part
+    p = storeLetterOffset(p, 'm', 'arch.width', -50); // level 4
+    const e = createResolver(p, 'm').explain('arch.width');
+    expect(e.inherited).toBe(300); // the formula: counter width
+    expect(e.shared).toBe(320); // plus the part adjustment
+    expect(e.offset).toBe(-50);
+    expect(e.value).toBe(270);
+    // A later change at level 1 passes through the part adjustment and the letter offset.
+    const q = setValue(p, 'proportion.counterWidth', 340);
+    expect(createResolver(q, 'm').get('arch.width')).toBe(310);
+    expect(createResolver(q).get('arch.width')).toBe(360);
+  });
+
+  it('gives the font-wide value to the font and every other letter, and the letter value only to the letter', () => {
+    const p = storeLetterOffset(defaultProject(), 'm', 'arch.width', -50);
+    expect(createResolver(p).get('arch.width')).toBe(280);
+    for (const l of ['n', 'h', 'r', 'u']) expect(createResolver(p, l).get('arch.width'), l).toBe(280);
+    expect(createResolver(p, 'm').get('arch.width')).toBe(230);
+  });
+
+  it('lets a letter offset on a level above reach the part formulas of that letter only', () => {
+    const p = storeLetterOffset(defaultProject(), 'm', 'proportion.counterWidth', 30);
+    expect(createResolver(p, 'm').get('arch.width')).toBe(310);
+    expect(createResolver(p, 'h').get('arch.width')).toBe(280);
+    // An offset on the part value itself comes after the formula, so both add up.
+    const q = storeLetterOffset(p, 'm', 'arch.width', -10);
+    expect(createResolver(q, 'm').get('arch.width')).toBe(300);
+  });
+
+  it('removes nothing but the offset when reset, so the letter takes the shared value again', () => {
+    let p = setValue(defaultProject(), 'arch.width', 300);
+    p = storeLetterOffset(p, 'm', 'arch.width', -70);
+    p = storeLetterOffset(p, 'm', 'arch.width', undefined);
+    expect(p.parts.arch!.adjust).toEqual({ width: 20 });
+    expect(createResolver(p, 'm').get('arch.width')).toBe(300);
+  });
+
+  it('counts a letter offset as a change', () => {
+    expect(countChanges(defaultProject())).toBe(0);
+    expect(countChanges(storeLetterOffset(defaultProject(), 'm', 'arch.width', -50))).toBe(1);
+  });
+});

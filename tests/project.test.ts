@@ -38,7 +38,7 @@ describe('project file', () => {
     };
     const p = sanitizeProject(plan);
     expect(p.weight).toEqual({ stem: 84, contrast: 0.86 });
-    expect(p.traits).toEqual({ tension: 0.58, joinDepth: 0.3 }); // aperture arrives with the letters that use it
+    expect(p.traits).toEqual({ tension: 0.58, joinDepth: 0.3, aperture: 0.4 }); // aperture arrived in phase 3, with c and e
     expect(p.parts.arch).toEqual(plan.parts.arch);
     expect(p.letters.m).toEqual(plan.letters.m);
     expect(p.spacing).toEqual(plan.spacing);

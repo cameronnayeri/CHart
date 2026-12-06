@@ -4,6 +4,7 @@
 import { type Pt, flatten, pt, winding } from '../core/geometry.ts';
 import type { PartInstance } from '../core/assemble.ts';
 import { PART_INFO, type PNode } from '../core/parts/index.ts';
+import { overlayFor } from '../core/recipes.ts';
 import { colours, hLine, prepare, shadeDeepWhite, shapePath, snap, vLine } from './draw.ts';
 import type { State } from './state.ts';
 
@@ -23,7 +24,9 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const top = Math.max(model.metrics.ascender, model.metrics.xHeight + model.metrics.overshoot) + 60;
     const bottom = Math.min(model.metrics.descender, -model.metrics.overshoot) - 60;
-    const left = -160, right = letter.advance + 160;
+    const { view } = getState();
+    const widest = view.overlay ? Math.max(...stacked().map((l) => model.byName[l].advance)) : letter.advance;
+    const left = -160, right = widest + 160;
     const scale = Math.min(w / (right - left), h / (top - bottom));
     const ox = (w - (right + left) * scale) / 2;
     const oy = (h + (top + bottom) * scale) / 2;
@@ -32,6 +35,12 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
       toScreen: (p: Pt) => pt(ox + p.x * scale, oy - p.y * scale),
       toFont: (x: number, y: number) => pt((x - ox) / scale, (oy - y) / scale),
     };
+  };
+
+  /** Letters stacked by the overlay view: the selected one first. */
+  const stacked = () => {
+    const { model, selected } = getState();
+    return overlayFor(selected, (l) => !!model.byName[l]);
   };
 
   const draw = () => {
@@ -78,6 +87,12 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
       ctx.textAlign = 'right';
       ctx.fillText(`left ${Math.round(letter.lsb)}  right ${Math.round(letter.rsb)}`, snap(x1) - 6, yLabel);
       ctx.textAlign = 'left';
+    }
+
+    if (view.overlay && !view.white) {
+      // Related letters at their own spacing, from the same origin, as 1 px outlines.
+      ctx.strokeStyle = c.changed;
+      for (const other of stacked().slice(1)) ctx.stroke(shapePath(model.byName[other].contours, toScreen));
     }
 
     if (view.white) return;
@@ -127,20 +142,22 @@ export function createEditor(canvas: HTMLCanvasElement, getState: () => State, o
   const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
   const status = () => {
-    const { model, selected } = getState();
+    const { model, selected, view } = getState();
     const letter = model.byName[selected];
+    const overlay = view.overlay ? `overlay ${stacked().join(' ')}  ·  ` : '';
+    const say = (t: string) => onStatus(overlay + t);
     if (!hover.at) {
-      onStatus(`${letter.name}  ·  width ${fmt(letter.width)}  ·  advance ${fmt(letter.advance)}  ·  W white shapes  ·  Space filled  ·  G guides  ·  R rhythm`);
+      say(`${letter.name}  ·  width ${fmt(letter.width)}  ·  advance ${fmt(letter.advance)}  ·  W white shapes  ·  O overlay  ·  Space filled  ·  G guides  ·  R rhythm`);
       return;
     }
     const where = `x ${Math.round(hover.at.x)}  y ${Math.round(hover.at.y)}`;
     if (hover.node) {
       const { part, node } = hover.node;
-      onStatus(`${part.type}.${node.name}  ${fmt(node.at.x - letter.lsb)}, ${fmt(node.at.y)}  ·  ${where}`);
+      say(`${part.type}.${node.name}  ${fmt(node.at.x - letter.lsb)}, ${fmt(node.at.y)}  ·  ${where}`);
     } else if (hover.part) {
       const info = PART_INFO[hover.part.type];
-      onStatus(`${hover.part.type}  ·  ${hover.part.measure}  ·  designed on ${info.designedOn}, inherited by ${info.inheritedBy}  ·  ${where}`);
-    } else onStatus(where);
+      say(`${hover.part.type}  ·  ${hover.part.measure}  ·  designed on ${info.designedOn}, inherited by ${info.inheritedBy}  ·  ${where}`);
+    } else say(where);
   };
 
   /** Outline of a part as flattened contours, for hit testing. */

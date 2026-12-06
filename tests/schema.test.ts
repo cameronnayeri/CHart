@@ -43,13 +43,14 @@ describe('parameter schema', () => {
     expect(levels).toEqual([...levels].sort((a, b) => a - b));
   });
 
-  it('shows eleven parameters by default in phase 2: the ten of phase 1 and the space ratio', () => {
-    // Phase 1 showed ten, all Font or Traits. PLAN.md puts the spacing area (the space
-    // ratio) in the default view, and phase 2 is where it has something to move.
+  it('shows the plan\'s thirteen parameters by default from phase 3', () => {
+    // Phase 1 showed ten, all Font or Traits. Phase 2 added the space ratio, phase 3
+    // aperture and terminal angle, once c, e and r gave them something to move.
     const shown = SCHEMA.filter((d) => d.defaultView);
     expect(shown.map((d) => d.id)).toEqual([
       'metrics.xHeight', 'metrics.ascender', 'metrics.descender', 'weight.stem', 'weight.contrast',
       'proportion.counterWidth', 'traits.tension', 'traits.agreement', 'traits.joinDepth', 'traits.joinThinning',
+      'traits.aperture', 'traits.terminalAngle',
       'spacing.spaceRatio',
     ]);
   });

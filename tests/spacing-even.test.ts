@@ -198,3 +198,27 @@ describe('nnoonoon from stem weight 40 to 200', () => {
     }
   });
 });
+
+// Phase 3: every pair of the letters that exist, at the default weight, measured the same
+// independent way. This is what caught the u: built as the n turned over, its left side
+// is a curve, and sharing the n's stem value left every gap before a u 11 units loose.
+describe('every pair of letters at the default weight', () => {
+  it(`keeps every gap within ${GAP_TOLERANCE} units of the ideal gap`, async () => {
+    const engine = await nodeEngine();
+    const model = buildModel(defaultProject());
+    const font = parse(buildOtf(toFontSource(model), engine));
+    const { bottom, top } = model.spacing.zone;
+    const H = top - bottom;
+    const names = model.letters.map((l) => l.name);
+    const prof = Object.fromEntries(names.map((n) => [n, profile(glyphShape(font, n), bottom, top)]));
+    const ideal = (2 * createResolver(defaultProject()).get('spacing.spaceRatio') * nCounterByBooleans(glyphShape(font, 'n'), model.metrics.xHeight, engine)) / H;
+    const off: string[] = [];
+    for (const a of names) {
+      for (const b of names) {
+        const g = gapArea(prof[a], 0, prof[b], font.charToGlyph(a).advanceWidth!, model.spacing.depth) / H;
+        if (Math.abs(g - ideal) > GAP_TOLERANCE) off.push(`${a}${b} ${(g - ideal).toFixed(2)}`);
+      }
+    }
+    expect(off).toEqual([]);
+  });
+});

@@ -12,6 +12,8 @@ export interface View {
   guides: boolean;
   /** R: the rhythm strip under the word strip. */
   rhythm: boolean;
+  /** O: related letters stacked on the selected one in the editor. */
+  overlay: boolean;
 }
 
 export interface State {
@@ -24,6 +26,10 @@ export interface State {
   showAll: boolean;
   /** Text in the word strip. */
   text: string;
+  /** What a typed value changes: the shared value, or the selected letter's own. */
+  scope: 'all' | 'letter';
+  /** Letters whose shape or spacing the last edit changed. */
+  affected: Set<string>;
 }
 
 export const DEFAULT_TEXT = 'nnoonon';

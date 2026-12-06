@@ -90,7 +90,9 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
     const adv = Object.fromEntries(model);
     expect(await proofWidth('nnoonoon')).toBeCloseTo(4 * adv.n + 4 * adv.o, 0);
     expect(await page.locator('#proof-waterfall > *').count()).toBeGreaterThan(5);
-    expect(await page.inputValue('#proof-text')).toMatch(/^[no ]+$/);
+    // Words made only of the letters that exist (n and o in phase 2, eight letters from phase 3).
+    const have = Object.keys(adv).join('');
+    expect(await page.inputValue('#proof-text')).toMatch(new RegExp(`^[${have} ]+$`));
   });
 
   it(`updates the proof within ${PROOF_BUDGET_MS} ms of an edit`, async () => {
@@ -124,7 +126,7 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
   it('shows the spacing parameters and the sides of the selected letter', async () => {
     expect(await page.locator('.row[data-id="spacing.spaceRatio"]').count()).toBe(1);
     expect(await page.locator('.siderow').count()).toBe(2);
-    expect(await page.locator('.group', { hasText: 'Sides of n' }).textContent()).toContain('Left: x-height stem (n m r i j p u)');
+    expect(await page.locator('.group', { hasText: 'Sides of n' }).textContent()).toContain('Left: x-height stem (n m r i j p)'); // u left the class in phase 3
     const lsb = (await app((a) => a.state.model.byName.n.lsb)) as number;
     expect(await page.inputValue('#s-left')).toBe(String(lsb));
     await page.click('[data-letter="o"]');
@@ -204,8 +206,9 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
 
   it('draws real words made of the letters that exist', async () => {
     const words = (await app((a) => a.words())) as string[];
+    const have = ((await app((a) => a.state.model.letters.map((l: { name: string }) => l.name))) as string[]).join('');
     expect(words.length).toBeGreaterThan(0);
-    for (const w of words) expect(w).toMatch(/^[no]+$/);
+    for (const w of words) expect(w).toMatch(new RegExp(`^[${have}]+$`));
     const blank = await page.evaluate(() => {
       const c = document.getElementById('words-canvas') as HTMLCanvasElement;
       const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;

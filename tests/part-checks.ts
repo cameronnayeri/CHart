@@ -4,7 +4,7 @@
 import {
   type Contour, type Pt, type Shape, cubicAt, flatten, interiorExtremes, isClosed, segments, signedArea, winding,
 } from '../src/core/geometry.ts';
-import { NODE_NAMES, segBetween, type Edge, type PartShape } from '../src/core/parts/index.ts';
+import { nodeNames, segBetween, type Edge, type PartShape } from '../src/core/parts/index.ts';
 
 /** Thinnest stroke any generator may produce, in font units. */
 export const MIN_STROKE = 1;
@@ -69,8 +69,9 @@ export function strokeThickness(shape: PartShape): number {
   const outer = shape.edges.find((e) => e.name === 'outer')!;
   const inner = shape.edges.find((e) => e.name === 'inner');
   if (!inner) {
-    const xs = outer.nodes.map((n) => n.at.x);
-    return Math.max(...xs) - Math.min(...xs);
+    // A straight part (stem, crossbar): its thickness is its narrower extent.
+    const xs = outer.nodes.map((n) => n.at.x), ys = outer.nodes.map((n) => n.at.y);
+    return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   }
   const i = edgePolyline(inner), o = edgePolyline(outer);
   return Math.min(minDistance(i, o), minDistance(o, i));
@@ -79,7 +80,8 @@ export function strokeThickness(shape: PartShape): number {
 export function checkPart(shape: PartShape): string[] {
   const problems: string[] = [];
   const names = shape.edges.flatMap((e) => e.nodes.map((n) => n.name));
-  if (names.join() !== NODE_NAMES[shape.type].join()) problems.push(`node list is ${names.join()}`);
+  // A clipped part (phase 3) has its own fixed node list.
+  if (names.join() !== nodeNames(shape).join()) problems.push(`node list is ${names.join()}`);
 
   for (const c of shape.contours) {
     if (points(c).some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) problems.push('a coordinate is not a finite number');
@@ -90,7 +92,7 @@ export function checkPart(shape: PartShape): string[] {
   if (problems.length) return problems;
 
   if (!(signedArea(shape.contours[0]) > 0)) problems.push('the outer contour is not counter-clockwise');
-  if (shape.type === 'round') {
+  if (shape.type === 'round' && !shape.variant) {
     if (!(signedArea(shape.contours[1]) < 0)) problems.push('the counter is not clockwise');
     const outer = [flatten(shape.contours[0], 24)];
     if (flatten(shape.contours[1], 8).some((p) => winding(outer, p) === 0)) problems.push('the counter leaves the outer edge');

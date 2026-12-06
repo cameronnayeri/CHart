@@ -32,6 +32,8 @@ export interface Edge {
 
 export interface PartShape {
   type: PartType;
+  /** Set when the part was cut for one letter: `c`, `e` (from the round), `r` (from the arch). */
+  variant?: 'c' | 'e' | 'r';
   edges: Edge[];
   /** Closed contours ready to fill. Outer contours counter-clockwise, holes clockwise. */
   contours: Shape;

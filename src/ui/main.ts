@@ -7,10 +7,12 @@
 import wasmUrl from 'pathkit-wasm/bin/pathkit.wasm?url';
 import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
-import { type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeSideOffset } from '../core/project.ts';
+import { type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeLetterOffset, storeSideOffset } from '../core/project.ts';
 import type { Side } from '../core/spacing.ts';
 import { controlString } from '../core/words.ts';
-import { resetValue, setValue } from '../core/resolve.ts';
+import { resetValue, setLetterValue, setValue } from '../core/resolve.ts';
+import { toSvgPath } from '../core/geometry.ts';
+import type { Model } from '../core/assemble.ts';
 import { postScriptName } from '../core/font.ts';
 import { buildOtf, fontFileName } from '../core/otf.ts';
 import { writeUfo } from '../core/ufo.ts';
@@ -33,9 +35,11 @@ const state: State = {
   project: firstProject,
   model: buildModel(firstProject, cache),
   selected: 'n',
-  view: { white: false, filled: false, guides: true, rhythm: true },
+  view: { white: false, filled: false, guides: true, rhythm: true, overlay: false },
   showAll: false,
   text: DEFAULT_TEXT,
+  scope: 'all',
+  affected: new Set(),
 };
 
 // ---------- small things remembered per browser, not part of the project ----------
@@ -98,8 +102,10 @@ function setSide(side: Side, value: number) {
 }
 
 const panel = createPanel($('rows'), {
-  set: (id, value) => update(setValue(state.project, id, value)),
-  reset: (id) => update(resetValue(state.project, id)),
+  set: (id, value) => update(state.scope === 'letter' ? setLetterValue(state.project, state.selected, id, value) : setValue(state.project, id, value)),
+  reset: (id) => update(state.scope === 'letter' ? storeLetterOffset(state.project, state.selected, id, undefined) : resetValue(state.project, id)),
+  setLetter: (id, value) => update(setLetterValue(state.project, state.selected, id, value)),
+  resetLetter: (id) => update(storeLetterOffset(state.project, state.selected, id, undefined)),
   setSide,
   resetSide: (side, scope) => update(storeSideOffset(state.project, scope, state.selected, side, undefined)),
 });
@@ -156,13 +162,21 @@ const proof = createProof(
 let lastEditAt = 0;
 let letterSet = '';
 
+/** What a letter looks like and where it sits, to tell which letters an edit changed. */
+const signature = (m: Model, name: string) => {
+  const l = m.byName[name];
+  return `${l.lsb}|${l.advance}|${toSvgPath(l.contours)}`;
+};
+
 /** The one way anything changes. */
 function update(project: Project, save = true) {
   if (project === state.project) return;
   const t0 = performance.now();
   lastEditAt = t0;
+  const before = state.model;
   state.project = project;
   state.model = buildModel(project, cache);
+  state.affected = new Set(state.model.letters.filter((l) => !before.byName[l.name] || signature(before, l.name) !== signature(state.model, l.name)).map((l) => l.name));
   const rebuild = performance.now() - t0;
   const draw = redraw();
   const set = state.model.letters.map((l) => l.name).join('') + state.project.brief.size;
@@ -180,8 +194,22 @@ function update(project: Project, save = true) {
 function select(letter: string) {
   if (!state.model.byName[letter] || letter === state.selected) return;
   state.selected = letter;
+  showScope();
   redraw();
 }
+
+// ---------- scope: every letter, or the selected one ----------
+
+const scopeButton = $<HTMLButtonElement>('scope');
+function showScope() {
+  scopeButton.textContent = state.scope === 'all' ? 'Edit: all letters' : `Edit: ${state.selected} only`;
+  scopeButton.classList.toggle('active', state.scope === 'letter');
+}
+scopeButton.addEventListener('click', () => {
+  state.scope = state.scope === 'all' ? 'letter' : 'all';
+  showScope();
+  panel.refresh(state);
+});
 
 // ---------- header ----------
 
@@ -246,6 +274,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') state.view.filled = !state.view.filled;
   else if (e.key === 'w' || e.key === 'W') state.view.white = !state.view.white;
   else if (e.key === 'g' || e.key === 'G') state.view.guides = !state.view.guides;
+  else if (e.key === 'o' || e.key === 'O') state.view.overlay = !state.view.overlay;
   else if (e.key === 'r' || e.key === 'R') {
     state.view.rhythm = !state.view.rhythm;
     remember('rhythm', state.view.rhythm ? '1' : '0');

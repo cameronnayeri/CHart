@@ -1,5 +1,6 @@
-// The letter list: every letter that exists, live. Click to select.
-// Marks for affected letters and for letters carrying offsets arrive in phase 3.
+// The letter grid: every letter that exists, live. Click to select.
+// A dark border marks the letters the last edit changed (in shape or spacing). An
+// orange name marks a letter that carries its own offsets.
 
 import { pt } from '../core/geometry.ts';
 import { colours, prepare, shapePath } from './draw.ts';
@@ -28,12 +29,17 @@ export function createLetters(root: HTMLElement, getState: () => State, onSelect
   };
 
   const draw = () => {
-    const { model, selected } = getState();
+    const { model, selected, affected, project } = getState();
     const c = colours();
     const m = model.metrics;
     for (const letter of model.letters) {
       const { button, canvas } = ensure(letter.name);
       button.classList.toggle('selected', letter.name === selected);
+      button.classList.toggle('affected', affected.has(letter.name));
+      const own = project.letters[letter.name];
+      const carries = !!own && (Object.keys(own.offsets ?? {}).length > 0 || Object.keys(own.spacing ?? {}).length > 0);
+      button.classList.toggle('offsets', carries);
+      button.title = carries ? `Edit ${letter.name}. Carries its own offsets.` : `Edit ${letter.name}`;
       const { ctx, w, h } = prepare(canvas);
       const top = Math.max(m.ascender, m.xHeight + m.overshoot), bottom = Math.min(m.descender, -m.overshoot);
       const scale = Math.min((h - 8) / (top - bottom), (w - 8) / letter.advance);

@@ -23,7 +23,7 @@
 // Pure functions, no DOM. Scanning works on flattened outlines and the nonzero rule,
 // so overlapping parts need no boolean operation first.
 
-import { type Shape, flatten } from './geometry.ts';
+import { type Shape, cubicAt, flatten } from './geometry.ts';
 
 export type Side = 'left' | 'right';
 
@@ -52,7 +52,9 @@ export interface SideClass {
 
 /** PLAN.md, "Linked sides". Every side not listed here is unique to its letter. */
 export const SIDE_CLASSES: SideClass[] = [
-  { id: 'xstem-left', side: 'left', label: 'x-height stem', members: ['n', 'm', 'r', 'i', 'j', 'p', 'u'] },
+  // The plan lists u here too. The u is built as the n turned over, so its left side is
+  // the n's landing curve, not a straight stem: it is measured on its own (see DECISIONS.md).
+  { id: 'xstem-left', side: 'left', label: 'x-height stem', members: ['n', 'm', 'r', 'i', 'j', 'p'] },
   { id: 'ascstem-left', side: 'left', label: 'ascender stem', members: ['h', 'b', 'k', 'l'] },
   { id: 'stem-right', side: 'right', label: 'stem', members: ['i', 'l', 'd', 'q', 'u'] },
   { id: 'arch-right', side: 'right', label: 'arch landing', members: ['n', 'm', 'h'] },
@@ -154,11 +156,14 @@ export interface Zone {
 }
 
 /** Measure one side from rows already scanned (see scanRows). */
-export function measureFromRows(runs: number[][], ys: number[], side: Side, depth: number): SideMeasure {
+export function measureFromRows(runs: number[][], ys: number[], side: Side, depth: number, exact?: number): SideMeasure {
   const margins = runs.map((r) => (r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN));
   const found = margins.filter((x) => !Number.isNaN(x));
   if (!found.length) return { side, ys, margins, extreme: 0, limit: 0, area: 0 };
-  const extreme = side === 'left' ? Math.min(...found) : Math.max(...found);
+  // Rows can pass either side of a sharp corner (a cut terminal), so the exact
+  // outermost point, when given, wins.
+  const rowExtreme = side === 'left' ? Math.min(...found) : Math.max(...found);
+  const extreme = exact === undefined || !Number.isFinite(exact) ? rowExtreme : side === 'left' ? Math.min(rowExtreme, exact) : Math.max(rowExtreme, exact);
   const d = Math.max(0, depth);
   const limit = side === 'left' ? extreme + d : extreme - d;
   const white = margins.map((x) => {
@@ -167,6 +172,44 @@ export function measureFromRows(runs: number[][], ys: number[], side: Side, dept
   });
   const area = white.reduce((sum, w) => sum + w, 0) * step(ys);
   return { side, ys, margins, extreme, limit, area };
+}
+
+/**
+ * Leftmost and rightmost ink inside the zone, exactly: nodes, and the extremes of curves,
+ * that lie between the zone's bottom and top. (Points where the outline crosses the zone
+ * edge are found by the rows, which reach within a band of them.)
+ */
+export function zoneExtremes(shape: Shape, zone: Zone): { min: number; max: number } {
+  let min = Infinity, max = -Infinity;
+  const add = (x: number, y: number) => {
+    if (y < zone.bottom || y > zone.top) return;
+    if (x < min) min = x;
+    if (x > max) max = x;
+  };
+  for (const c of shape) {
+    let from = c.start;
+    add(from.x, from.y);
+    for (const seg of c.segs) {
+      add(seg.to.x, seg.to.y);
+      if (seg.kind === 'cubic') {
+        // x extremes of the curve: roots of x'(t)
+        const a = -from.x + 3 * seg.c1.x - 3 * seg.c2.x + seg.to.x, b = 2 * (from.x - 2 * seg.c1.x + seg.c2.x), cc = seg.c1.x - from.x;
+        const ts: number[] = [];
+        if (Math.abs(a) < 1e-12) {
+          if (Math.abs(b) > 1e-12) ts.push(-cc / b);
+        } else {
+          const disc = b * b - 4 * a * cc;
+          if (disc >= 0) ts.push((-b + Math.sqrt(disc)) / (2 * a), (-b - Math.sqrt(disc)) / (2 * a));
+        }
+        for (const t of ts) if (t > 0 && t < 1) {
+          const p = cubicAt(from, seg.c1, seg.c2, seg.to, t);
+          add(p.x, p.y);
+        }
+      }
+      from = seg.to;
+    }
+  }
+  return { min, max };
 }
 
 /** Measure one side of a shape inside a zone. */

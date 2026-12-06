@@ -110,7 +110,10 @@ describe('side classes', () => {
   });
 
   it('follow the plan: sides built from the same part share one class', () => {
-    expect(sideClassOf('n', 'left').members).toEqual(['n', 'm', 'r', 'i', 'j', 'p', 'u']);
+    // Phase 3: u left the x-height stem class. It is the n turned over, so its left side is
+    // the n's landing curve and holds more white than a stem (DECISIONS.md, phase 3).
+    expect(sideClassOf('n', 'left').members).toEqual(['n', 'm', 'r', 'i', 'j', 'p']);
+    expect(sideClassOf('u', 'left').members).toEqual(['u']);
     expect(sideClassOf('h', 'left').members).toEqual(['h', 'b', 'k', 'l']);
     expect(sideClassOf('n', 'right').members).toEqual(['n', 'm', 'h']);
     expect(sideClassOf('u', 'right').members).toEqual(['i', 'l', 'd', 'q', 'u']);

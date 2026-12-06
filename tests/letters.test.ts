@@ -48,6 +48,12 @@ const EFFECT: Record<string, ('n' | 'o' | 'metrics')[]> = {
   'arch.shoulder': ['n'],
   'round.width': ['o'],
   'round.tensionOffset': ['o'],
+  // Phase 3: parameters of the letters c, e and r. They do not touch the n or the o.
+  'traits.aperture': [],
+  'traits.terminalAngle': [],
+  'traits.terminalReach': [],
+  'crossbar.height': [],
+  'crossbar.weight': [],
   // Phase 2: spacing moves letters, never their shapes.
   'spacing.spaceRatio': [],
   'spacing.depth': [],
@@ -143,14 +149,19 @@ describe('n and o from parameters', () => {
   });
 
   it('rebuilds only the parts whose inputs changed when given a cache', () => {
+    // Phase 1 counted three cached parts (stem, arch, round). Phase 3 has more letters,
+    // so the check is by kind: a change to the round rebuilds the rounds (o, and the cut
+    // ones of c and e) and the bar across the e, and nothing else.
     const cache: PartCache = new Map();
     const a = buildModel(defaultProject(), cache);
-    expect(cache.size).toBe(3); // stem, arch, round
+    const before = new Set(cache.keys());
     const b = buildModel(setValue(defaultProject(), 'round.width', 400), cache);
-    expect(cache.size).toBe(4); // one new round
+    const added = [...cache.keys()].filter((k) => !before.has(k)).map((k) => k.split('|')[0]).sort();
+    expect(added).toEqual(['crossbar', 'round', 'round.c', 'round.e']);
     expect(b.byName.n.parts[1].shape.contours).toEqual(a.byName.n.parts[1].shape.contours);
+    const size = cache.size;
     buildModel(defaultProject(), cache);
-    expect(cache.size).toBe(4); // nothing new
+    expect(cache.size).toBe(size); // nothing new
     expect(outline(buildModel(defaultProject(), cache), 'o')).toBe(outline(base, 'o'));
   });
 });
@@ -158,7 +169,7 @@ describe('n and o from parameters', () => {
 describe('export of the generated letters', () => {
   it('compiles n and o into an OTF that reads back with the same metrics', async () => {
     const src = toFontSource(base);
-    expect(src.glyphs.map((g) => g.name)).toEqual(['.notdef', 'space', 'n', 'o']);
+    expect(src.glyphs.map((g) => g.name)).toEqual(['.notdef', 'space', ...LETTERS]); // every letter of the phase, n and o first
     const font = parse(buildOtf(src, await nodeEngine()));
     const n = font.charToGlyph('n'), o = font.charToGlyph('o');
     expect(n.advanceWidth).toBe(Math.round(base.byName.n.advance));

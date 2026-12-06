@@ -118,7 +118,7 @@ input:focus-visible {
 
 main {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 97px;
+  grid-template-columns: 300px minmax(0, 1fr) 182px;
   min-height: 0;
 }
 
@@ -146,7 +146,8 @@ main {
 }
 
 .row,
-.siderow {
+.siderow,
+.offset-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 64px 50px 38px;
   align-items: center;
@@ -155,7 +156,8 @@ main {
 }
 
 .row label,
-.siderow label {
+.siderow label,
+.offset-row label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -165,7 +167,8 @@ main {
 }
 
 .row input,
-.siderow input {
+.siderow input,
+.offset-row input {
   width: 100%;
   font: inherit;
   font-family: var(--mono);
@@ -178,12 +181,14 @@ main {
 }
 
 .row input:hover,
-.siderow input:hover {
+.siderow input:hover,
+.offset-row input:hover {
   border-color: var(--muted);
 }
 
 .row .inherited,
-.siderow .inherited {
+.siderow .inherited,
+.offset-row .inherited {
   font-family: var(--mono);
   color: var(--muted);
   text-align: right;
@@ -192,7 +197,8 @@ main {
 }
 
 .row .reset,
-.siderow .reset {
+.siderow .reset,
+.offset-row .reset {
   visibility: hidden;
   padding: 0 4px;
   border-color: transparent;
@@ -200,22 +206,26 @@ main {
 }
 
 .row .reset:hover,
-.siderow .reset:hover {
+.siderow .reset:hover,
+.offset-row .reset:hover {
   border-color: var(--changed);
 }
 
 .row.changed input,
-.siderow.changed input {
+.siderow.changed input,
+.offset-row.changed input {
   color: var(--changed);
 }
 
 .row.changed .reset,
-.siderow.changed .reset {
+.siderow.changed .reset,
+.offset-row.changed .reset {
   visibility: visible;
 }
 
 .row.invalid input,
-.siderow.invalid input {
+.siderow.invalid input,
+.offset-row.invalid input {
   border-color: var(--changed);
 }
 
@@ -382,6 +392,7 @@ main {
 
 #letter-cells {
   display: grid;
+  grid-template-columns: repeat(2, 72px);
   gap: 8px;
   padding: 12px;
 }
@@ -400,6 +411,14 @@ main {
   height: 70px;
 }
 
+.cell.affected {
+  border-color: var(--fg);
+}
+
+.cell.offsets span {
+  color: var(--changed);
+}
+
 .cell.selected {
   border-color: var(--select);
   color: var(--select);
@@ -410,10 +429,35 @@ main {
   color: var(--changed);
 }
 
-.siderow label {
+.siderow label,
+.offset-row label {
   cursor: default;
 }
 
 .group .about.limit {
   color: var(--changed);
+}
+
+.letter-group .group {
+  padding-top: 10px;
+}
+
+#scope.active {
+  border-color: var(--changed);
+  color: var(--changed);
+}
+
+button {
+  white-space: nowrap;
+}
+
+#panel .head {
+  gap: 6px;
+}
+
+#panel .head > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
