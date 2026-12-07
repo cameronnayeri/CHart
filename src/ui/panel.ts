@@ -25,6 +25,13 @@ export interface PanelActions {
   setSide(side: Side, value: number): void;
   /** Remove the class offset, or this letter's own offset. */
   resetSide(side: Side, scope: 'class' | 'letter'): void;
+  /** Remove every hand edit on a part. */
+  resetShape(part: PartType): void;
+  /** Remove everything the selected letter carries: offsets, hand edits, spacing offsets. */
+  resetWholeLetter(): void;
+  /** A scrub starts and ends: one step of undo. */
+  begin(): void;
+  end(): void;
 }
 
 interface SideRow {
@@ -59,7 +66,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
   let sideRows: SideRow[] = [];
   let built = '';
 
-  const group = (title: string, about?: string) => {
+  const group = (title: string, about?: string, into: HTMLElement = root) => {
     const el = document.createElement('div');
     el.className = 'group';
     el.textContent = title;
@@ -69,7 +76,19 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       span.textContent = about;
       el.append(span);
     }
-    root.append(el);
+    into.append(el);
+    return el;
+  };
+
+  /** A small text button at the end of a group heading. */
+  const groupButton = (el: HTMLElement, text: string, title: string, onClick: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'group-action';
+    b.textContent = text;
+    b.title = title;
+    b.addEventListener('click', onClick);
+    el.prepend(b);
   };
 
   const makeRow = (def: ParamDef, kind: 'main' | 'offset' = 'main', into: HTMLElement = root): Row => {
@@ -134,6 +153,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       if (e.button !== 0) return;
       scrub = { x: e.clientX, from: row.value, moved: false };
       label.setPointerCapture(e.pointerId);
+      actions.begin();
       e.preventDefault();
     });
     label.addEventListener('pointermove', (e) => {
@@ -147,6 +167,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     });
     const end = (e: PointerEvent) => {
       if (scrub && !scrub.moved) input.focus(); // a plain click on the name goes to the field
+      if (scrub) actions.end();
       scrub = null;
       if (label.hasPointerCapture(e.pointerId)) label.releasePointerCapture(e.pointerId);
     };
@@ -219,7 +240,8 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     // A letter-only row exists only for a shared side that carries its own offset.
     const own = (side: Side) => !!letter && letter.sides[side].members.length > 1 && letter.sides[side].letterOffset !== 0;
     const offsets = SCHEMA.filter((d) => state.project.letters[state.selected]?.offsets?.[d.id] !== undefined);
-    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}`;
+    const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
+    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}`;
     if (key === built) return;
     built = key;
     const scroll = root.scrollTop;
@@ -237,7 +259,9 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       const defs = SCHEMA.filter((d) => d.part === part && visible(d));
       if (!defs.length) continue;
       const info = PART_INFO[part];
-      group(`Part: ${part}`, `Designed on ${info.designedOn}. Inherited by ${info.inheritedBy}.`);
+      const edits = Object.keys(state.project.parts[part]?.nodes ?? {}).length;
+      const g = group(`Part: ${part}`, `Designed on ${info.designedOn}. Inherited by ${info.inheritedBy}.${edits ? ` ${edits} hand edit${edits > 1 ? 's' : ''}.` : ''}`);
+      if (edits) groupButton(g, 'reset shape', `Remove the hand edits on the ${part}, in every letter`, () => actions.resetShape(part));
       for (const d of defs) rows.push(makeRow(d));
     }
     // Spacing values are font-wide (the engine measures sides by class), so they have
@@ -252,16 +276,14 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       const box = document.createElement('div');
       box.className = 'letter-group';
       root.append(box);
-      const title = document.createElement('div');
-      title.className = 'group';
-      title.textContent = `Letter: ${letter.name}`;
-      const about = document.createElement('span');
-      about.className = 'about';
-      about.textContent = offsets.length
-        ? `Offsets ${letter.name} carries on top of what it inherits.`
-        : `No offsets. Switch Edit to ${letter.name} only to give ${letter.name} its own values.`;
-      title.append(about);
-      box.append(title);
+      const own = state.project.letters[letter.name];
+      const nodeEdits = Object.keys(own?.nodes ?? {}).length;
+      const about = [
+        offsets.length ? `Offsets ${letter.name} carries on top of what it inherits.` : `No offsets. Switch Edit to ${letter.name} only to give ${letter.name} its own values.`,
+        nodeEdits ? `${nodeEdits} hand edit${nodeEdits > 1 ? 's' : ''} on ${letter.name} only.` : '',
+      ].filter(Boolean).join(' ');
+      const title = group(`Letter: ${letter.name}`, about, box);
+      if (own) groupButton(title, 'reset letter', `Remove everything ${letter.name} carries: offsets, hand edits, spacing offsets`, () => actions.resetWholeLetter());
       for (const d of offsets) rows.push(makeRow(d, 'offset', box));
     }
     if (letter) {

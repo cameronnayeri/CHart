@@ -9,10 +9,23 @@ const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
 export const PROJECT_VERSION = 1;
 
+/**
+ * A hand edit: how far a node (or a handle, `outer.apex.out`) moved from where the
+ * generator put it, as a share of the part's width (dx) and height (dy). `w` and `h`
+ * record the part's size when the edit was made, so an edit made far from the current
+ * values can be marked.
+ */
 export interface NodeDelta {
   dx: number;
   dy: number;
+  w?: number;
+  h?: number;
 }
+
+/** Where a hand edit is stored: on the part (every letter using it), or on one letter's part instance. */
+export type NodeTarget =
+  | { scope: 'part'; part: PartType; node: string }
+  | { scope: 'letter'; letter: string; key: string; node: string };
 
 export interface PartData {
   /** Added to the part's default, for every letter that uses the part. */
@@ -26,6 +39,8 @@ export interface LetterData {
   /** Added on top of the inherited value, for this letter only. Keyed by parameter id. */
   offsets?: Record<string, number>;
   spacing?: { left?: number; right?: number };
+  /** Hand edits for this letter only, keyed `<part instance>.<node>`, e.g. `arch2.inner.apex`. */
+  nodes?: Record<string, NodeDelta>;
 }
 
 export interface Project {
@@ -60,6 +75,16 @@ export function defaultProject(): Project {
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
+function readDelta(d: unknown): NodeDelta | null {
+  if (!isObj(d) || !isNum(d.dx) || !isNum(d.dy)) return null;
+  const out: NodeDelta = { dx: d.dx, dy: d.dy };
+  if (isNum(d.w) && d.w > 0 && isNum(d.h) && d.h > 0) {
+    out.w = d.w;
+    out.h = d.h;
+  }
+  return out;
+}
+
 /**
  * Turn anything read from disk into a valid project. Unknown keys and values that are
  * not finite numbers are dropped, so a damaged or hand-edited file still opens.
@@ -90,7 +115,8 @@ export function sanitizeProject(raw: unknown): Project {
       }
       if (isObj(src.nodes)) {
         for (const [name, d] of Object.entries(src.nodes)) {
-          if (isObj(d) && isNum(d.dx) && isNum(d.dy)) data.nodes[name] = { dx: d.dx, dy: d.dy };
+          const delta = readDelta(d);
+          if (delta) data.nodes[name] = delta;
         }
       }
       if (Object.keys(data.adjust).length || Object.keys(data.nodes).length) p.parts[part] = data;
@@ -105,6 +131,14 @@ export function sanitizeProject(raw: unknown): Project {
         const offsets: Record<string, number> = {};
         for (const [id, value] of Object.entries(src.offsets)) if (isNum(value) && hasParam(id)) offsets[id] = value;
         if (Object.keys(offsets).length) letter.offsets = offsets;
+      }
+      if (isObj(src.nodes)) {
+        const nodes: Record<string, NodeDelta> = {};
+        for (const [name, d] of Object.entries(src.nodes)) {
+          const delta = readDelta(d);
+          if (delta) nodes[name] = delta;
+        }
+        if (Object.keys(nodes).length) letter.nodes = nodes;
       }
       if (isObj(src.spacing)) {
         const spacing: { left?: number; right?: number } = {};
@@ -123,9 +157,32 @@ export function sanitizeProject(raw: unknown): Project {
   return p;
 }
 
-/** Stable text form, so saving an unchanged project writes the same bytes. */
+/** Top-level order of the project file. */
+const ORDER = ['version', 'brief', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses'];
+
+/** Keys sorted at every level below the top, so the same project always writes the same bytes. */
+function canonical(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v).sort()) out[k] = canonical((v as Record<string, unknown>)[k]);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * Stable text form: the same project writes the same bytes, whatever order its
+ * values were set in. (From phase 4, when hand edits made the order of keys depend
+ * on the order of edits.)
+ */
 export function serializeProject(p: Project): string {
-  return JSON.stringify(p, null, 2) + '\n';
+  const out: Record<string, unknown> = {};
+  const rec = p as unknown as Record<string, unknown>;
+  for (const k of [...ORDER, ...Object.keys(p).filter((k) => !ORDER.includes(k))]) {
+    if (rec[k] !== undefined) out[k] = k === 'version' || k === 'brief' ? rec[k] : canonical(rec[k]);
+  }
+  return JSON.stringify(out, null, 2) + '\n';
 }
 
 export function cloneProject(p: Project): Project {
@@ -179,7 +236,8 @@ export function storeLetterOffset(p: Project, letter: string, id: string, offset
 export function countChanges(p: Project): number {
   let n = 0;
   for (const def of SCHEMA) if (storedValue(p, def.id) !== undefined) n++;
-  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length;
+  for (const part of Object.values(p.parts)) n += Object.keys(part?.nodes ?? {}).length;
+  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length;
   n += Object.keys(p.sideClasses ?? {}).length;
   return n;
 }
@@ -206,5 +264,53 @@ export function storeSideOffset(p: Project, scope: 'class' | 'letter', letter: s
   else spacing[side] = v;
   if (!Object.keys(spacing).length) delete data.spacing;
   if (!Object.keys(data).length) delete next.letters[letter];
+  return next;
+}
+
+const tidyDelta = (d: NodeDelta): NodeDelta => {
+  const r = (v: number) => Math.round(v * 1e6) / 1e6;
+  const out: NodeDelta = { dx: r(d.dx), dy: r(d.dy) };
+  if (d.w !== undefined && d.h !== undefined) {
+    out.w = Math.round(d.w * 100) / 100;
+    out.h = Math.round(d.h * 100) / 100;
+  }
+  return out;
+};
+
+/** Store or remove a hand edit. A zero delta removes it. */
+export function storeNodeDelta(p: Project, target: NodeTarget, delta: NodeDelta | undefined): Project {
+  const next = cloneProject(p);
+  const keep = delta && (Math.abs(delta.dx) > 1e-9 || Math.abs(delta.dy) > 1e-9) ? tidyDelta(delta) : undefined;
+  if (target.scope === 'part') {
+    const part = (next.parts[target.part] ??= { adjust: {}, nodes: {} });
+    if (keep) part.nodes[target.node] = keep;
+    else delete part.nodes[target.node];
+    if (!Object.keys(part.adjust).length && !Object.keys(part.nodes).length) delete next.parts[target.part];
+    return next;
+  }
+  const data = (next.letters[target.letter] ??= {});
+  const nodes = (data.nodes ??= {});
+  const key = `${target.key}.${target.node}`;
+  if (keep) nodes[key] = keep;
+  else delete nodes[key];
+  if (!Object.keys(nodes).length) delete data.nodes;
+  if (!Object.keys(data).length) delete next.letters[target.letter];
+  return next;
+}
+
+/** Every hand edit on a part, removed. Its parameters stay. */
+export function resetPartShape(p: Project, part: PartType): Project {
+  const next = cloneProject(p);
+  const data = next.parts[part];
+  if (!data) return next;
+  data.nodes = {};
+  if (!Object.keys(data.adjust).length) delete next.parts[part];
+  return next;
+}
+
+/** Everything one letter carries (offsets, hand edits, spacing offsets), removed. */
+export function resetLetter(p: Project, letter: string): Project {
+  const next = cloneProject(p);
+  delete next.letters[letter];
   return next;
 }

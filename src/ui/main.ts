@@ -1,13 +1,19 @@
-// The interface: n and o drawn from parameters (phase 1), spaced by the area engine and
-// proofed in the live font (phase 2).
-// One state object, one update path: every change makes a new project, the model is
-// rebuilt from it, and the panel, editor, word strip, rhythm strip, word line and
-// letter list redraw in the same frame. The proof follows a moment later.
+// The interface. One state object, one update path: every change makes a new project,
+// which goes into the undo history (phase 4); the model is rebuilt from it, and the
+// panel, editor, word strip, rhythm strip, word line and letter grid redraw in the same
+// frame. The proof follows a moment later. The project and its history are saved to
+// the project folder a moment after each change.
 
 import wasmUrl from 'pathkit-wasm/bin/pathkit.wasm?url';
 import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
-import { type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeLetterOffset, storeSideOffset } from '../core/project.ts';
+import {
+  type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeLetterOffset, storeNodeDelta, storeSideOffset,
+  resetLetter, resetPartShape,
+} from '../core/project.ts';
+import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo, serializeHistory, undo } from '../core/history.ts';
+import type { PartType } from '../core/schema.ts';
+import { createResolver } from '../core/resolve.ts';
 import type { Side } from '../core/spacing.ts';
 import { controlString } from '../core/words.ts';
 import { resetValue, setLetterValue, setValue } from '../core/resolve.ts';
@@ -35,7 +41,7 @@ const state: State = {
   project: firstProject,
   model: buildModel(firstProject, cache),
   selected: 'n',
-  view: { white: false, filled: false, guides: true, rhythm: true, overlay: false },
+  view: { white: false, filled: false, guides: true, rhythm: true, overlay: false, mirror: false },
   showAll: false,
   text: DEFAULT_TEXT,
   scope: 'all',
@@ -108,8 +114,17 @@ const panel = createPanel($('rows'), {
   resetLetter: (id) => update(storeLetterOffset(state.project, state.selected, id, undefined)),
   setSide,
   resetSide: (side, scope) => update(storeSideOffset(state.project, scope, state.selected, side, undefined)),
+  resetShape: (part: PartType) => update(resetPartShape(state.project, part)),
+  resetWholeLetter: () => update(resetLetter(state.project, state.selected)),
+  begin: () => beginGesture(),
+  end: () => endGesture(),
 });
-const editor = createEditor($<HTMLCanvasElement>('editor'), () => state, (text) => (statusLeft.textContent = text));
+const editor = createEditor($<HTMLCanvasElement>('editor'), () => state, {
+  status: (text) => (statusLeft.textContent = text),
+  edit: (target, delta) => update(storeNodeDelta(state.project, target, delta)),
+  begin: () => beginGesture(),
+  end: () => endGesture(),
+});
 function setStripText(text: string) {
   state.text = text;
   remember('strip-text', text);
@@ -122,6 +137,8 @@ const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputEleme
   side: (scope, letter, side, offset) => update(storeSideOffset(state.project, scope, letter, side, offset)),
   status: (text) => (statusLeft.textContent = text),
   hover: (h) => rhythm.setHover(h),
+  begin: () => beginGesture(),
+  end: () => endGesture(),
 });
 const rhythm = createRhythm($<HTMLCanvasElement>('rhythm'), () => state, () => ({ geometry: strip.geometry(), slots: strip.slots() }));
 const wordLine = createWordLine($<HTMLCanvasElement>('words-canvas'), () => state, select);
@@ -168,9 +185,51 @@ const signature = (m: Model, name: string) => {
   return `${l.lsb}|${l.advance}|${toSvgPath(l.contours)}`;
 };
 
-/** The one way anything changes. */
+// ---------- history: undo and redo ----------
+
+let history: History = createHistory(state.project);
+/** A drag or a scrub in progress: its changes after the first replace one another. */
+let gesture: { first: boolean } | null = null;
+function beginGesture() {
+  gesture = { first: true };
+}
+function endGesture() {
+  gesture = null;
+}
+
+const undoButton = $<HTMLButtonElement>('undo');
+const redoButton = $<HTMLButtonElement>('redo');
+function showHistory() {
+  undoButton.disabled = !canUndo(history);
+  redoButton.disabled = !canRedo(history);
+}
+
+/** The one way anything changes: into the history, then onto the screen. */
 function update(project: Project, save = true) {
+  if (flipped) unflip();
   if (project === state.project) return;
+  const coalesce = !!gesture && !gesture.first;
+  if (gesture) gesture.first = false;
+  const before = history;
+  history = push(history, project, coalesce);
+  if (history === before) return; // nothing changed
+  show(history.present, save);
+}
+
+function stepBack(forward: boolean) {
+  if (flipped) unflip();
+  const next = forward ? redo(history) : undo(history);
+  if (next === history) return;
+  history = next;
+  if (undoReset) forgetReset();
+  show(history.present, true);
+}
+undoButton.addEventListener('click', () => stepBack(false));
+redoButton.addEventListener('click', () => stepBack(true));
+
+/** Draw a project: rebuild the model and every region. */
+function show(project: Project, save: boolean) {
+  if (project === state.project && !flipped) return;
   const t0 = performance.now();
   lastEditAt = t0;
   const before = state.model;
@@ -188,7 +247,94 @@ function update(project: Project, save = true) {
   timing = `rebuild ${rebuild.toFixed(2)} ms  ·  draw ${draw.toFixed(1)} ms`;
   if (undoReset && project !== defaultsAfterReset) forgetReset();
   showStatus();
+  showHistory();
   if (save) scheduleSave();
+}
+
+// ---------- snapshots and the A/B flip ----------
+
+interface Snapshot {
+  name: string;
+  savedAt: string;
+  project: Project;
+}
+const snapshotList = $<HTMLSelectElement>('snapshot-list');
+let snapshots: { file: string; snap: Snapshot }[] = [];
+/** The real state while a snapshot is on screen. */
+let flipped: { project: Project; model: Model; name: string } | null = null;
+
+function listSnapshots() {
+  const chosen = snapshotList.value;
+  snapshotList.textContent = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = snapshots.length ? 'Compare: latest' : 'No snapshots';
+  snapshotList.append(none);
+  for (const { file, snap } of snapshots) {
+    const o = document.createElement('option');
+    o.value = file;
+    o.textContent = snap.name;
+    snapshotList.append(o);
+  }
+  snapshotList.value = snapshots.some((x) => x.file === chosen) ? chosen : '';
+}
+
+async function loadSnapshots() {
+  if (!serverUp) return;
+  try {
+    const files = ((await (await fetch('/api/list/snapshots')).json()) as string[]).filter((f) => f.endsWith('.json'));
+    const out: { file: string; snap: Snapshot }[] = [];
+    for (const file of files) {
+      const raw = await (await fetch(`/api/files/snapshots/${encodeURIComponent(file)}`)).json();
+      if (raw && typeof raw.name === 'string') out.push({ file, snap: { name: raw.name, savedAt: String(raw.savedAt ?? ''), project: sanitizeProject(raw.project) } });
+    }
+    snapshots = out;
+  } catch {
+    // no snapshots readable: the list stays as it was
+  }
+  listSnapshots();
+}
+
+$<HTMLButtonElement>('snapshot').addEventListener('click', async () => {
+  if (flipped) unflip();
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const snap: Snapshot = { name: `Snapshot ${snapshots.length + 1}, ${stamp.slice(11, 16)}`, savedAt: stamp, project: state.project };
+  const file = `${stamp.replace(/[^0-9]/g, '')}-${snapshots.length + 1}.json`;
+  snapshots.push({ file, snap });
+  listSnapshots();
+  setMessage(`Saved ${snap.name}. B flips to it and back.`);
+  if (serverUp) {
+    try {
+      await fetch(`/api/files/snapshots/${file}`, { method: 'PUT', body: JSON.stringify({ name: snap.name, savedAt: snap.savedAt, project: snap.project }, null, 2) + '\n' });
+    } catch {
+      setMessage('Could not save the snapshot', true);
+    }
+  }
+});
+
+/** Show the chosen snapshot (or the latest) in place of the current state, or return. */
+function flip() {
+  if (flipped) return unflip();
+  const chosen = snapshots.find((x) => x.file === snapshotList.value) ?? snapshots[snapshots.length - 1];
+  if (!chosen) return setMessage('No snapshot yet: Snapshot saves one');
+  flipped = { project: state.project, model: state.model, name: chosen.snap.name };
+  state.project = chosen.snap.project;
+  state.model = buildModel(chosen.snap.project, cache);
+  redraw();
+  proof.schedule(performance.now());
+  setMessage(`${chosen.snap.name}: B to return`);
+}
+
+function unflip() {
+  if (!flipped) return;
+  state.project = flipped.project;
+  state.model = flipped.model;
+  flipped = null;
+  redraw();
+  proof.schedule(performance.now());
+  setMessage('');
 }
 
 function select(letter: string) {
@@ -222,7 +368,8 @@ function setShowAll(all: boolean) {
 }
 showAllButton.addEventListener('click', () => setShowAll(!state.showAll));
 
-// Reset all has one level of undo until undo proper arrives in phase 4.
+// Reset all keeps its one-click Undo reset from phase 1. It is also an ordinary step
+// in the history, so the undo key takes it back too.
 const resetButton = $<HTMLButtonElement>('reset-all');
 let undoReset: Project | null = null;
 let defaultsAfterReset: Project | null = null;
@@ -232,6 +379,7 @@ function forgetReset() {
   resetButton.textContent = 'Reset all';
 }
 resetButton.addEventListener('click', () => {
+  if (flipped) unflip();
   if (undoReset) {
     const back = undoReset;
     forgetReset();
@@ -270,8 +418,25 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => redr
 
 window.addEventListener('keydown', (e) => {
   const el = e.target as HTMLElement;
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Undo and redo everywhere except the two text fields, which keep their own text undo.
+  const textField = el.id === 'strip-text' || el.id === 'proof-text';
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !textField) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' || k === 'y') {
+      e.preventDefault();
+      if (el.tagName === 'INPUT') el.blur();
+      stepBack(k === 'y' || e.shiftKey);
+      return;
+    }
+  }
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'b' || e.key === 'B') {
+    e.preventDefault();
+    flip();
+    return;
+  }
   if (e.code === 'Space') state.view.filled = !state.view.filled;
+  else if (e.key === 'm' || e.key === 'M') state.view.mirror = !state.view.mirror;
   else if (e.key === 'w' || e.key === 'W') state.view.white = !state.view.white;
   else if (e.key === 'g' || e.key === 'G') state.view.guides = !state.view.guides;
   else if (e.key === 'o' || e.key === 'O') state.view.overlay = !state.view.overlay;
@@ -288,17 +453,25 @@ window.addEventListener('keydown', (e) => {
 
 let serverUp = false;
 let saveTimer: number | undefined;
+let saving = 0;
 
+/** Save project.json and history.json a moment after the last change. */
 function scheduleSave() {
   if (!serverUp) return;
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(async () => {
+    saveTimer = undefined;
+    saving++;
     try {
-      const r = await fetch('/api/project', { method: 'PUT', body: serializeProject(state.project) });
+      const r = await fetch('/api/project', { method: 'PUT', body: serializeProject(history.present) });
       if (!r.ok) throw new Error();
+      const h = await fetch('/api/files/history.json', { method: 'PUT', body: serializeHistory(history) });
+      if (!h.ok) throw new Error();
       if (message.startsWith('Could not save')) setMessage('');
     } catch {
       setMessage('Could not save project.json', true);
+    } finally {
+      saving--;
     }
   }, 400);
 }
@@ -308,7 +481,16 @@ async function loadProject() {
     const status = await (await fetch('/api/status')).json();
     serverUp = true;
     const r = await fetch('/api/project');
-    if (r.ok) update(sanitizeProject(await r.json()), false);
+    if (r.ok) {
+      const text = await r.text();
+      const project = sanitizeProject(JSON.parse(text));
+      // The saved history picks up where it left off, as long as it ends on this project.
+      const h = await fetch('/api/files/history.json');
+      const saved = h.ok ? parseHistory(await h.text()) : null;
+      history = saved && serializeProject(saved.present) === serializeProject(project) ? saved : createHistory(project);
+      show(history.present, false);
+    }
+    await loadSnapshots();
     if (!status.fontmake.available) {
       buildButton.disabled = true;
       buildButton.title = 'fontmake not found: run npm run setup:fontmake';
@@ -379,8 +561,17 @@ Object.assign(window, {
     },
     stripGeometry: () => strip.geometry(),
     words: () => wordLine.words(),
+    commit: (p: Project) => update(p),
+    resolve: (id: string) => createResolver(state.project).get(id),
+    canUndo: () => canUndo(history),
+    canRedo: () => canRedo(history),
+    savedAll: () => saveTimer === undefined && saving === 0,
+    editorPoint: (key: string, name: string) => editor.pointOf(key, name),
+    editorPointAt: (x: number, y: number) => editor.pointAt(x, y),
   },
 });
+listSnapshots();
+showHistory();
 await loadProject();
 proof.layout();
 proof.schedule(performance.now());

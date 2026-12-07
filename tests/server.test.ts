@@ -28,6 +28,17 @@ afterAll(() => {
 });
 
 describe('local file server', () => {
+  it('reads files back and lists a folder (phase 4: history and snapshots)', async () => {
+    expect((await fetch(`${base}/api/files/history.json`)).status).toBe(404);
+    expect(await (await fetch(`${base}/api/list/snapshots`)).json()).toEqual([]);
+    await fetch(`${base}/api/files/snapshots/b.json`, { method: 'PUT', body: '{"name":"B"}' });
+    await fetch(`${base}/api/files/snapshots/a.json`, { method: 'PUT', body: '{"name":"A"}' });
+    expect(await (await fetch(`${base}/api/list/snapshots`)).json()).toEqual(['a.json', 'b.json']);
+    expect(await (await fetch(`${base}/api/files/snapshots/a.json`)).json()).toEqual({ name: 'A' });
+    expect((await fetch(`${base}/api/files/..%2F..%2Fetc%2Fpasswd`)).status).toBe(403);
+    expect((await fetch(`${base}/api/list/..%2F..`)).status).toBe(403);
+  });
+
   it('saves and loads project.json', async () => {
     expect((await fetch(`${base}/api/project`)).status).toBe(404);
     const project = { version: 1, brief: { use: 'test', size: 10 } };

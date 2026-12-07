@@ -9,8 +9,12 @@
   <body>
     <header>
       <span>Sans Typeface Builder</span>
-      <span class="muted">Phase 3</span>
+      <span class="muted">Phase 4</span>
       <span class="spacer"></span>
+      <button id="undo" type="button" title="Undo (Cmd+Z or Ctrl+Z)">Undo</button>
+      <button id="redo" type="button" title="Redo (Shift+Cmd+Z, Ctrl+Y)">Redo</button>
+      <button id="snapshot" type="button" title="Save the current state as a snapshot to compare against">Snapshot</button>
+      <select id="snapshot-list" aria-label="Snapshot to compare with (B flips)" title="Snapshot to compare with. B flips between it and the current state"></select>
       <button id="export-otf" type="button">Export OTF</button>
       <button id="build-release" type="button">Build release</button>
       <button id="reset-all" type="button">Reset all</button>

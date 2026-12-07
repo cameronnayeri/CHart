@@ -37,7 +37,7 @@ export function createLetters(root: HTMLElement, getState: () => State, onSelect
       button.classList.toggle('selected', letter.name === selected);
       button.classList.toggle('affected', affected.has(letter.name));
       const own = project.letters[letter.name];
-      const carries = !!own && (Object.keys(own.offsets ?? {}).length > 0 || Object.keys(own.spacing ?? {}).length > 0);
+      const carries = !!own && (Object.keys(own.offsets ?? {}).length > 0 || Object.keys(own.spacing ?? {}).length > 0 || Object.keys(own.nodes ?? {}).length > 0);
       button.classList.toggle('offsets', carries);
       button.title = carries ? `Edit ${letter.name}. Carries its own offsets.` : `Edit ${letter.name}`;
       const { ctx, w, h } = prepare(canvas);

@@ -383,3 +383,94 @@ Renders are in `build/review/` (not tracked by git): `letters-*.png` and `words-
 - **The r arm.** Terminal reach 0.3 ends the arm level with a point a little below the top of the counter. The r's right side is spaced by area (4 units), so `rn` sits close; judge it in the proof.
 - **u.** It is the n turned over, so its top-left is the n's flat stem foot and its bottom-right is the n's notch turned over. A real u usually has a spur and no notch. That is a recipe question for later.
 - **Bold (200).** c and e keep their shapes but the openings get small. The phase 1 held shapes still show on the arches.
+
+## Phase 4: hand refinement (6 Dec 2026)
+
+### Review notes from phase 3
+
+None were given before this phase started. Cameron asked for undo, which was already in this phase of the plan; it is built here. The phase 2 and 3 lists under "For review by eye" are still open.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| A node dragged on the n arch moves h, m, r, u | Yes. In the core, the same node moves by the same share of the part in every letter that uses the arch; on the u it moves the other way, because the u is turned over (`tests/refine.test.ts`). On screen, a real drag in the editor redraws the cells of n h m r u and leaves o e c alone (`tests/app-refine.test.ts`) |
+| Changing stem weight afterwards keeps the edit | Yes. At stem 40, 120 and 200 the node is still its share of the new part size away from where the generator puts it, in all five letters. Every letter stays sound from stem 40 to 200 with that edit |
+| Alt-drag on m changes only m | Yes. Only the m changes, and only the arch it was made on (the m's second arch). It is stored on the letter as `arch2.inner.apex` |
+| Undoing 200 steps returns a byte-identical project | Yes. In the core, after 200 random edits of every kind. On screen, 200 edits, then 200 presses of Cmd+Z (Ctrl+Z off macOS), and project.json on disk is byte for byte the file that was opened |
+
+### How a hand edit is stored
+
+As the plan says. A drag stores how far the node moved, as a share of the part's width (dx) and height (dy), never an absolute position.
+
+- The part's frame is its size as generated, before any edit, so the frame does not change during a drag.
+- A node carries its handles. A handle (`outer.apex.out`) can also move on its own.
+- Plain drag stores the edit on the part (`parts.arch.nodes`), so every letter using the part follows. Alt-drag stores it on the letter, keyed by part instance (`letters.m.nodes["arch2.inner.apex"]`), so the m's two arches can differ. Both add up when both exist.
+- Edits are applied to the generated part before it is cut or turned. So an edit to the round reaches c and e, an edit to the arch reaches the r, and the u gets the n's edits turned over.
+- Each edit also stores the part's size when it was made (`w`, `h`). A node whose part is now more than 25% larger or smaller than that gets an orange ring, and the status line says "made at a very different size". This answers the plan's risk "Hand edits distort after large parameter changes" with the mark it proposed.
+
+### What can be dragged
+
+Every visible node of a part, and its handles. Not:
+
+- **Hidden nodes**, which sit inside another part.
+- **Nodes a cut made**: the terminals of c, e and r, and the e's `eye` and `side`. They come from aperture, terminal angle and reach. They are drawn hollow, and the status line says "set by the cut".
+- **Handles of a cut part.** A cut splits curves, so a handle on the c is not the round's handle. The round's handles are edited on the o, and the c follows. The c's nodes that come from the round (top, left, bottom) can be dragged.
+
+The plan keeps the node list fixed: no adding or removing nodes. That holds.
+
+### Undo and redo
+
+- **What it covers.** Every change to the project: values, letter offsets, spacing offsets, hand edits, resets, Reset all. There is no limit (tested to 5000 steps).
+- **Gestures.** A drag in the editor, a drag in the word strip and a scrub of a value are one step each.
+- **Keys.** Cmd+Z and Shift+Cmd+Z on a Mac (Ctrl+Z and Ctrl+Y elsewhere) work everywhere except the word strip's text and the proof text, which keep their own text undo. There are also Undo and Redo buttons in the header.
+- **How it is stored.** The history is a list of whole projects. Every change already makes a new project and never alters the old one, so undo returns the very object that was there, which is why it is byte-identical.
+- **Persistence.** The history is saved with the project as `history.json` in the project folder, a moment after each change, and picked up on reload if it ends on the project being opened. Each entry is a whole project, about 1 to 3 KB, so a long session could reach a few MB. If that becomes a problem, phase 6 can store differences instead.
+- Reset all keeps its one-click Undo reset from phase 1, and it is also an ordinary step.
+
+### The project file now writes keys in a fixed order
+
+With hand edits, the order of keys in the file depended on the order of edits, so two equal projects could be saved as different bytes, and a saved history would not read back byte for byte. `serializeProject` now writes the top level in the old order and sorts keys below it. Existing files are rewritten in this order the next time they are saved. Nothing else changes, and the phase 1 save-and-load test still passes as it was.
+
+New keys: `letters.<letter>.nodes`, and `w` and `h` on any node edit. Both are optional, so the file version stays 1 and older files open unchanged.
+
+### Snapshots and the A/B flip
+
+- **Snapshot** in the header saves the current state to `snapshots/<time>.json` as "Snapshot 1, 19:12" and so on. The plan allows no dialogs, so the name is automatic.
+- The list next to it chooses which snapshot to compare against; the default is the latest.
+- **B** puts that snapshot on screen in place of the current state, the proof included, and B again returns. Any edit made while a snapshot is showing returns to the current state first, so nothing is ever edited by mistake.
+- There is no "restore a snapshot" yet. Restoring means replacing the project, which belongs with save and load in phase 6.
+
+### Mirror (M) and the status line
+
+- **M** flips the selected letter left to right inside its advance. Editing is off while mirrored, so a drag never runs backwards.
+- **Status line.** Over a node it shows the node's name, position and edit state. Over a part it shows the part's measurements, as before, plus the width of the black or white run at the cursor's height. In the white it shows "white 280 at y 200", or the distance to the advance in the side spaces. This is the plan's "stem thickness, counter width, sidebearing".
+
+### Reset
+
+- A double-click on a node removes its part edit (Alt: its letter edit).
+- A Part group shows how many hand edits the part has, with a "reset shape" button.
+- The Letter group has a "reset letter" button that removes everything the letter carries: offsets, hand edits and spacing offsets.
+
+### Small changes made along the way
+
+- Clicking the editor leaves any field being typed in, so the view keys work straight away.
+- The file server gained two read-only routes, for history and snapshots: `GET /api/files/<path>` reads a file in the project folder, and `GET /api/list/<folder>` lists one. Both refuse paths outside the project folder (tested).
+- Cutting is now separate from generating (`cutC`, `cutE`, `cutR`), so a hand-edited round or arch can be cut. The generator-style `roundC`, `roundE` and `archR` stay for the property tests.
+
+### Phase 1 to 3 tests that changed, and why
+
+None was deleted and none was loosened. The only new expectation in an existing file is in `tests/server.test.ts`, which gained a test for the two new routes. Every other phase 1 to 3 test passes as it was.
+
+### Performance
+
+A rebuild of eight letters with nothing cached takes 1.8 ms, which scales to 5.8 ms at 26 letters. A rebuild plus redraw of every region in Chromium takes 1.8 ms. The proof shows an edit in about 50 ms.
+
+### For review by eye
+
+Renders are in `build/review/phase4-*.png`. They show the n apex pushed right with a longer outer handle, an Alt-drag on the m's second arch, and the same font at stem 160.
+
+- **How a drag feels.** The edit follows the pointer at the editor's scale. Handles are small (5 px). Check whether they are easy enough to grab.
+- **Edits at other weights.** The apex edit made at stem 84 still reads at 160 but gets stretched. That is what an edit stored as a share of the part does. The ring appears once the part changes by a quarter.
+- **The u.** A plain drag on the u's arch edits the n's arch too, turned over, because it is the same part. Alt-drag keeps an edit on the u alone.
+- **Snapshot names.** They are numbered and timed. Renaming one is a phase 6 job, with save and load.

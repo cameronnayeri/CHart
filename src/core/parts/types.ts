@@ -210,3 +210,13 @@ export function insidePolyline(p: Pt, poly: Pt[]): boolean {
   }
   return inside;
 }
+
+/**
+ * Contours from edges, after the nodes have been moved by hand edits: a part whose
+ * edges are all closed (stem, round, crossbar) has one contour per edge; a part with
+ * open edges (arch, clipped parts) is one contour running through all of them.
+ */
+export function contoursOf(edges: Edge[]): Shape {
+  if (edges.every((e) => e.closed)) return edges.map((e) => contourThrough(e.nodes, true));
+  return [contourThrough(edges.flatMap((e) => e.nodes))];
+}

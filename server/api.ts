@@ -3,7 +3,7 @@
 // (server/index.ts). It only ever touches files inside the project folder.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { findFontmake, buildWithFontmake, type FontmakeInfo } from './fontmake.ts';
 
@@ -82,6 +82,34 @@ export function createApi(opts: ApiOptions) {
         JSON.parse(body); // refuse anything that is not JSON
         await writeInside(projectDir, 'project.json', body);
         return send(res, 200, { ok: true });
+      }
+
+      // GET /api/files/<path inside the project folder>: the file's bytes
+      if (req.method === 'GET' && url.pathname.startsWith('/api/files/')) {
+        const rel = decodeURIComponent(url.pathname.slice('/api/files/'.length));
+        const full = safePath(projectDir, rel);
+        if (!full) return send(res, 403, { error: `Path is outside the project folder: ${rel}` });
+        try {
+          const data = await readFile(full);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', rel.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+          return res.end(data);
+        } catch {
+          return send(res, 404, { error: `No file ${rel}` });
+        }
+      }
+
+      // GET /api/list/<folder inside the project folder>: file names, sorted. Empty if the folder does not exist.
+      if (req.method === 'GET' && url.pathname.startsWith('/api/list/')) {
+        const rel = decodeURIComponent(url.pathname.slice('/api/list/'.length)).replace(/\/$/, '');
+        const full = safePath(projectDir, rel);
+        if (!full) return send(res, 403, { error: `Path is outside the project folder: ${rel}` });
+        try {
+          const entries = await readdir(full, { withFileTypes: true });
+          return send(res, 200, entries.filter((e) => e.isFile()).map((e) => e.name).sort());
+        } catch {
+          return send(res, 200, []);
+        }
       }
 
       // PUT /api/files/<path inside the project folder>, raw body

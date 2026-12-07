@@ -5,11 +5,12 @@
 // change), and places the result: next to the part before it, cut open (clip.ts), or
 // turned over (transform.ts). Spacing then reads the finished letters (spacing.ts).
 
-import { type Shape, bounds } from './geometry.ts';
+import { type Pt, type Shape, bounds, pt } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
-import { GENERATORS, roundC, roundE, archR, type PartInputs, type PartShape } from './parts/index.ts';
+import { GENERATORS, NODE_NAMES, contoursOf, cutC, cutE, cutR, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
+import type { NodeDelta } from './project.ts';
 import { movePart, rotatePart } from './transform.ts';
 import { LETTERS, RECIPES, stepsOf } from './recipes.ts';
 import {
@@ -27,6 +28,16 @@ export interface PartInstance {
   inputs: Record<string, number>;
   /** How the part was placed, when it was turned. */
   transform?: 'rotate180';
+  /** Size of the part as generated, before hand edits: the frame its edits are stored in. */
+  frame: { w: number; h: number };
+  /** Direction of the part's frame on the page: -1 where the part was turned over. */
+  orient: { x: 1 | -1; y: 1 | -1 };
+  /** Nodes and handles (`outer.apex.out`) that can be dragged. Hidden nodes and nodes a cut made are not. */
+  editable: string[];
+  /** Nodes and handles carrying a hand edit, and where it is stored. */
+  edited: Record<string, 'part' | 'letter' | 'both'>;
+  /** Edited nodes whose edit was made when the part was more than a quarter larger or smaller. */
+  far: string[];
   /** The part in glyph coordinates. */
   shape: PartShape;
   /** One-line measurements for the status line. */
@@ -106,6 +117,66 @@ function generate<K extends PartType>(type: K, input: PartInputs[K], cache?: Par
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
+// ---------- hand edits ----------
+
+/** How far from its size at the time of the edit a part can drift before the edit is marked. */
+export const FAR = 0.25;
+
+interface Edited {
+  shape: PartShape;
+  frame: { w: number; h: number };
+  edited: Record<string, 'part' | 'letter' | 'both'>;
+  far: string[];
+}
+
+/**
+ * Apply hand edits to a generated part: each node moves by its delta times the part's
+ * width and height, carrying its handles; a handle delta (`name.in`, `name.out`) moves
+ * that handle alone. Part-scope and letter-scope deltas on the same node add up.
+ */
+function applyEdits(shape: PartShape, part?: Record<string, NodeDelta>, letter?: Record<string, NodeDelta>): Edited {
+  const b = bounds(shape.contours);
+  const frame = { w: Math.max(b.xMax - b.xMin, 1), h: Math.max(b.yMax - b.yMin, 1) };
+  const edited: Record<string, 'part' | 'letter' | 'both'> = {};
+  const far: string[] = [];
+  const names = new Set([...Object.keys(part ?? {}), ...Object.keys(letter ?? {})]);
+  if (!names.size) return { shape, frame, edited, far };
+  const total = (name: string) => {
+    const a = part?.[name], c = letter?.[name];
+    if (!a && !c) return null;
+    edited[name] = a && c ? 'both' : a ? 'part' : 'letter';
+    for (const d of [a, c]) {
+      if (d?.w && d.h && (Math.abs(frame.w / d.w - 1) > FAR || Math.abs(frame.h / d.h - 1) > FAR) && !far.includes(name.replace(/\.(in|out)$/, ''))) {
+        far.push(name.replace(/\.(in|out)$/, ''));
+      }
+    }
+    return pt(((a?.dx ?? 0) + (c?.dx ?? 0)) * frame.w, ((a?.dy ?? 0) + (c?.dy ?? 0)) * frame.h);
+  };
+  const add = (p: Pt | undefined, d: Pt | null) => (p && d ? pt(p.x + d.x, p.y + d.y) : p);
+  const node = (n: PNode): PNode => {
+    const d = total(n.name), din = total(`${n.name}.in`), dout = total(`${n.name}.out`);
+    if (!d && !din && !dout) return n;
+    return { ...n, at: add(n.at, d)!, in: add(add(n.in, d), din), out: add(add(n.out, d), dout) };
+  };
+  const edges = shape.edges.map((e) => ({ ...e, nodes: e.nodes.map(node) }));
+  return { shape: { ...shape, edges, contours: contoursOf(edges) }, frame, edited, far };
+}
+
+/** Nodes of a placed part that can be dragged, with their handles on a part that was not cut. */
+function editableOf(shape: PartShape): string[] {
+  const own = new Set(NODE_NAMES[shape.type]);
+  const out: string[] = [];
+  for (const n of shape.edges.flatMap((e) => e.nodes)) {
+    if (n.hidden || !own.has(n.name)) continue;
+    out.push(n.name);
+    if (!shape.variant) {
+      if (n.in) out.push(`${n.name}.in`);
+      if (n.out) out.push(`${n.name}.out`);
+    }
+  }
+  return out;
+}
+
 // ---------- recipes ----------
 
 type Built = PartInstance[];
@@ -148,18 +219,21 @@ function roundInput(r: Resolver): PartInputs['round'] {
   };
 }
 
-/** Cache a cut part by its inputs, like the generators. */
-function cached<I extends object>(kind: string, f: (i: I) => PartShape, input: I, cache?: PartCache): PartShape {
-  if (!cache) return f(input);
-  const key = kind + '|' + Object.values(input).join(',');
-  let shape = cache.get(key);
+/** Cache a cut part by everything it was made from, like the generators. */
+function cached(kind: string, f: () => PartShape, key: Record<string, number | string>, cache?: PartCache): PartShape {
+  if (!cache) return f();
+  const k = kind + '|' + Object.values(key).join(',');
+  let shape = cache.get(k);
   if (!shape) {
     if (cache.size > 2000) cache.clear();
-    shape = f(input);
-    cache.set(key, shape);
+    shape = f();
+    cache.set(k, shape);
   }
   return shape;
 }
+
+/** A cache key for a set of hand edits. */
+const editKey = (e: Edited) => (Object.keys(e.edited).length ? JSON.stringify(e.shape.edges.map((x) => x.nodes.map((n) => [n.at, n.in, n.out]))) : '');
 
 function measureOf(type: PartType, shape: PartShape): string {
   if (type === 'stem') {
@@ -188,7 +262,7 @@ function measureOf(type: PartType, shape: PartShape): string {
 }
 
 /** Run a letter's steps. Parts are drawn from x = 0; spacing places the letter later. */
-function build(letter: string, r: Resolver, cache?: PartCache): Built {
+function build(letter: string, r: Resolver, project: Project, cache?: PartCache): Built {
   const X = r.get('metrics.xHeight');
   const out: Built = [];
   const placed = new Map<string, { shape: PartShape; type: PartType }>();
@@ -196,12 +270,22 @@ function build(letter: string, r: Resolver, cache?: PartCache): Built {
   // is the n arch exactly.
   const xStem = generate('stem', stemInput(r, X), cache);
   const xStemTop = xStem.edges[0].nodes[2].at.y;
+  const own = project.letters[letter]?.nodes;
+  /** This letter's hand edits on one part instance, keyed by node name. */
+  const letterEdits = (key: string) => {
+    if (!own) return undefined;
+    const out: Record<string, NodeDelta> = {};
+    for (const [k, d] of Object.entries(own)) if (k.startsWith(key + '.')) out[k.slice(key.length + 1)] = d;
+    return out;
+  };
   for (const step of stepsOf(letter)) {
     let shape: PartShape;
     let inputs: Record<string, number>;
+    let edits: Edited;
+    const edit = (s: PartShape) => (edits = applyEdits(s, project.parts[step.part]?.nodes, letterEdits(step.key))).shape;
     if (step.part === 'stem') {
       const input = stemInput(r, step.top === 'ascender' ? r.get('metrics.ascender') : X);
-      shape = generate('stem', input, cache);
+      shape = edit(generate('stem', input, cache));
       inputs = { ...input };
     } else if (step.part === 'arch') {
       // The stem this arch leaves: a stem, or the landing stem of an earlier arch.
@@ -217,28 +301,28 @@ function build(letter: string, r: Resolver, cache?: PartCache): Built {
         leave = o[0].at.x - at; // outer foot minus inner foot
       }
       const input = archInput(r, leave, xStemTop);
+      shape = edit(generate('arch', input, cache));
+      inputs = { ...input };
       if (step.clip === 'r') {
-        const cut = { ...input, reach: r.get('traits.terminalReach'), terminalAngle: r.get('traits.terminalAngle') };
-        shape = cached('arch.r', archR, cut, cache);
-        inputs = cut;
-      } else {
-        shape = generate('arch', input, cache);
-        inputs = { ...input };
+        const reach = r.get('traits.terminalReach'), terminalAngle = r.get('traits.terminalAngle');
+        const base = shape;
+        shape = cached('arch.r', () => cutR(base, reach, terminalAngle), { ...input, reach, terminalAngle, edits: editKey(edits!) }, cache);
+        inputs = { ...input, reach, terminalAngle };
       }
       shape = movePart(shape, at);
     } else if (step.part === 'round') {
       const input = roundInput(r);
       inputs = { ...input };
+      const base = edit(generate('round', input, cache));
+      const aperture = r.get('traits.aperture'), terminalAngle = r.get('traits.terminalAngle');
       if (step.clip === 'c') {
-        const cut = { ...input, aperture: r.get('traits.aperture'), terminalAngle: r.get('traits.terminalAngle') };
-        shape = cached('round.c', roundC, cut, cache);
-        inputs = cut;
+        shape = cached('round.c', () => cutC(base, aperture, terminalAngle), { ...input, aperture, terminalAngle, edits: editKey(edits!) }, cache);
+        inputs = { ...input, aperture, terminalAngle };
       } else if (step.clip === 'e') {
         const barBottom = X * r.get('crossbar.height') - (r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight')) / 2;
-        const cut = { ...input, aperture: r.get('traits.aperture'), terminalAngle: r.get('traits.terminalAngle'), barBottom };
-        shape = cached('round.e', roundE, cut, cache);
-        inputs = cut;
-      } else shape = generate('round', input, cache);
+        shape = cached('round.e', () => cutE(base, aperture, terminalAngle, barBottom), { ...input, aperture, terminalAngle, barBottom, edits: editKey(edits!) }, cache);
+        inputs = { ...input, aperture, terminalAngle, barBottom };
+      } else shape = base;
     } else {
       // A crossbar across a round: from the middle of its left stroke to the middle of its right.
       const across = placed.get(step.across)!.shape;
@@ -251,17 +335,21 @@ function build(letter: string, r: Resolver, cache?: PartCache): Built {
       const iTop = i.find((n) => n.name === 'inner.top')!.at.y;
       const eye = o[0].at.y; // where the round was cut, under the bar
       const input = { x0: left + side / 2, x1: right - side / 2, y: Math.min(eye + weight / 2, iTop - weight / 2 - 1), weight };
-      shape = generate('crossbar', input, cache);
+      shape = edit(generate('crossbar', input, cache));
       inputs = { ...input };
     }
+    const e = edits!;
     placed.set(step.key, { shape, type: step.part });
-    out.push({ key: step.key, type: step.part, shape, inputs, measure: measureOf(step.part, shape) });
+    out.push({
+      key: step.key, type: step.part, shape, inputs, measure: measureOf(step.part, shape),
+      frame: e.frame, orient: { x: 1, y: 1 }, editable: editableOf(shape), edited: e.edited, far: e.far,
+    });
   }
   const recipe = RECIPES[letter];
   if ('transform' in recipe) {
     // Turn the whole letter over about the middle of its black and of the x-height.
     const b = bounds(out.flatMap((p) => p.shape.contours));
-    return out.map((p) => ({ ...p, shape: rotatePart(p.shape, (b.xMin + b.xMax) / 2, X / 2), transform: recipe.transform }));
+    return out.map((p) => ({ ...p, shape: rotatePart(p.shape, (b.xMin + b.xMax) / 2, X / 2), transform: recipe.transform, orient: { x: -1, y: -1 } }));
   }
   return out;
 }
@@ -276,7 +364,7 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   // 1. Draw every letter at its own origin.
   const drawn = LETTERS.map((name) => {
     const r = project.letters[name]?.offsets ? createResolver(project, name) : font;
-    const built = build(name, r, cache);
+    const built = build(name, r, project, cache);
     for (const p of built) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
     const contours = built.flatMap((p) => p.shape.contours);
     return { name, built, contours, box: bounds(contours) };

@@ -38,6 +38,9 @@ export interface StripActions {
   status(text: string): void;
   /** Hover moved, so the rhythm strip can mark the same gap. */
   hover(h: SideHover | null): void;
+  /** A drag starts and ends: one step of undo. */
+  begin(): void;
+  end(): void;
 }
 
 /** The offset a drag or reset in this scope works on. A unique side keeps it on the letter. */
@@ -213,16 +216,15 @@ export function createStrip(canvas: HTMLCanvasElement, input: HTMLInputElement, 
     const scope = e.altKey ? 'letter' : 'class';
     drag = { index: h.index, side: h.side, scope, startX: e.clientX, from: offsetIn(letter, h.side, scope), scale, moved: false };
     canvas.setPointerCapture(e.pointerId);
+    actions.begin();
     e.preventDefault();
   });
 
   const endDrag = (e: PointerEvent) => {
     if (!drag) return;
-    const d = drag;
     drag = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    const letter = slots[d.index]?.letter;
-    if (d.moved && letter) actions.side(d.scope, letter.name, d.side, offsetIn(letter, d.side, d.scope), true);
+    actions.end();
     draw();
   };
   canvas.addEventListener('pointerup', endDrag);

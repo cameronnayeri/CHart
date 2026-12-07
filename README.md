@@ -2,7 +2,7 @@
 
 A local web app for drawing sans serif typefaces from shared parts. See [PLAN.md](PLAN.md) for the full plan and [DECISIONS.md](DECISIONS.md) for choices made along the way.
 
-Current state: **phase 3 complete.** Eight lowercase letters, n o e h m r u c, are built from recipes of shared parts (stem, arch, round, crossbar), placed, turned over (u is the n turned 180 degrees) or cut open (c, e, r). Widening the n arch widens h, m, r and u in the same frame. Any letter can carry its own offsets on any value, and the letter grid marks what an edit changed and which letters carry offsets. Spacing comes from the area engine tied to the n counter (phase 2). A proof below the editor sets real text in the live font.
+Current state: **phase 4 complete.** Eight lowercase letters, n o e h m r u c, are built from recipes of shared parts and spaced by the area engine. Every node and handle of a part can be dragged: a plain drag edits the part, so every letter using it follows, and Alt-drag edits one letter. Edits are stored as a share of the part's size, so they survive later parameter changes. Undo and redo cover every change, with no limit, and are saved with the project. Snapshots can be flipped against the current state with B. A proof below the editor sets real text in the live font.
 
 ## Setup
 
@@ -24,7 +24,7 @@ Open http://127.0.0.1:5173.
 | Region | Shows | You do |
 | --- | --- | --- |
 | Parameters | Font, Traits, the parts of the selected letter, Spacing, the Letter group (offsets the selected letter carries), then its two sides. Each row has the value, what it inherits in grey, and a reset when the two differ | Type a number. Arrow keys step it, Shift steps by ten. Drag a name sideways to scrub. Hover a name for what it controls. Edit: all letters / Edit: m only sets whether typing changes the shared value or the selected letter's own |
-| Editor | The selected letter with metric lines, nodes and handles, and its sidebearings. The status line names the part or node under the cursor and its measurements | Look. Dragging nodes arrives in phase 4 |
+| Editor | The selected letter with metric lines, nodes and handles, and its sidebearings. Edited nodes are orange, nodes set by a cut are hollow, and a ring marks an edit made when the part was much larger or smaller. The status line names what is under the cursor and measures it | Drag a node or handle to edit the part, so every letter using it follows. Alt-drag to edit this letter only. Double-click a node to remove its edit (Alt: the letter's edit) |
 | Word strip | The text in the field, drawn from the current letters. Letters that do not exist yet keep their place | Type test words. Click a letter to select it. Hover the white beside a letter to see its side. Drag it to change the side class, Alt-drag to change this letter only, double-click to reset (Alt+double-click for the letter's own offset). Control fills the field with `nnxnn ooxoo` for the selected letter |
 | Rhythm strip | A slice at half the x-height (stems and gaps as bars), and the white between each pair of letters against the ideal line. Orange means a gap is off by more than the tolerance | Look. R hides it |
 | Word line | Real words made only of the letters that exist | Click a letter to select it |
@@ -33,6 +33,10 @@ Open http://127.0.0.1:5173.
 
 | Control | Does |
 | --- | --- |
+| Undo / Redo | Every change, with no limit. Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y elsewhere). A drag or a scrub is one step. Saved with the project as `history.json` |
+| Snapshot | Saves the current state to `snapshots/`. The list next to it chooses which snapshot B compares against |
+| B | Flips between the current state and the chosen snapshot (the latest by default), proof included |
+| M | Mirrors the selected letter to expose asymmetry |
 | Edit: all letters / m only | What typing changes: every letter that shares the value, or the selected letter only (stored as an offset) |
 | Show: default / all | The thirteen main parameters, or every parameter the selected letter reads |
 | W | White shapes: counters and side spaces filled, letters empty. White the spacing engine does not count (deeper than the depth) is grey |
@@ -42,7 +46,7 @@ Open http://127.0.0.1:5173.
 | R | Rhythm strip on or off |
 | Export OTF | Writes `projects/untitled/exports/SansBuilderTest-Regular.otf` from the current letters. Downloads it instead if the file server is not running |
 | Build release | Writes the UFO to `exports/` and compiles OTF and TTF with fontmake into `exports/release/` |
-| Reset all | Every parameter and every spacing offset back to its default. The button becomes Undo reset until the next change |
+| Reset all | Every parameter, offset and hand edit back to its default. The button becomes Undo reset until the next change, and the undo key takes it back too |
 | Theme | Cycles system, light and dark |
 
 ### Spacing
@@ -51,26 +55,27 @@ Each side's sidebearing is placed where the white beside the letter (within the 
 
 Sides built from the same part share one value (side classes, PLAN.md, "Linked sides"). The n's left side is shared with m r i j p, its right side with m h, and the o's sides with c e d q and b p. The u is the n turned over, so its left side is measured on its own. Each side can carry a class offset and a letter offset on top of the automatic value. The Sides rows in the panel show the class value, with the automatic value in grey.
 
-The project saves itself to `projects/untitled/project.json` a moment after each change and opens again on reload. The file holds only what differs from the defaults.
+The project saves itself to `projects/untitled/project.json` a moment after each change and opens again on reload. The file holds only what differs from the defaults. Its undo history goes in `history.json` beside it, and snapshots in `snapshots/`.
 
 When a value asks for a shape that cannot be drawn (a join above the top of the counter, a stroke thicker than the letter is tall), the generator holds it at the nearest shape that can, and the status line says what it held, in orange.
 
 ## Tests
 
 ```sh
-npm test               # everything, about 90 seconds
+npm test               # everything, about 95 seconds
 npm run typecheck
 npm run spike:boolean  # reruns the boolean comparison and rewrites spikes/boolean/RESULTS.md
 ```
 
-Tests that need fontmake skip with a message if `.venv` is missing. The browser tests (`tests/app.test.ts`, `tests/app-spacing.test.ts`, `tests/app-letters.test.ts` and the typing test) run only where Playwright is installed. To run them on this machine: `npm install -D playwright && npx playwright install chromium`.
+Tests that need fontmake skip with a message if `.venv` is missing. The browser tests (`tests/app*.test.ts` and the typing test) run only where Playwright is installed. To run them on this machine: `npm install -D playwright && npx playwright install chromium`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/core/schema.ts` | Every parameter: name, unit, level, default or formula, soft range. The panel and the tests are generated from it |
-| `src/core/project.ts` | The project file: what is stored, loading, saving |
+| `src/core/project.ts` | The project file: what is stored (values, offsets, hand edits), loading, saving |
+| `src/core/history.ts` | Undo and redo: a list of whole projects, gestures as one step, saved as history.json |
 | `src/core/resolve.ts` | Inherit-plus-offset resolution across the four levels |
 | `src/core/parts/` | One generator per part (stem, arch, round, crossbar), each with a fixed list of named nodes, and `clip.ts`, which cuts the round for c and e and the arch for r |
 | `src/core/recipes.ts` | Which parts make each letter, in build order, as data. Overlay groups |
@@ -83,5 +88,5 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `server/` | Local file server and the fontmake runner |
 | `scripts/` | fontmake setup, and `check_font.py` (fontTools and OTS checks on compiled fonts) |
 | `spikes/boolean/` | Comparison of PathKit, CanvasKit and paper.js, with results |
-| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts` |
+| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts` |
 | `projects/` | Project folders. Exports are not tracked by git |

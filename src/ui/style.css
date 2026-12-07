@@ -461,3 +461,24 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.group-action {
+  float: right;
+  padding: 0 4px;
+  border-color: transparent;
+  color: var(--changed);
+}
+
+.group-action:hover {
+  border-color: var(--changed);
+}
+
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 1px 4px;
+  max-width: 180px;
+}

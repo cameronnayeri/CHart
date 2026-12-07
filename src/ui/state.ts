@@ -14,6 +14,8 @@ export interface View {
   rhythm: boolean;
   /** O: related letters stacked on the selected one in the editor. */
   overlay: boolean;
+  /** M: the selected letter flipped left to right, to expose asymmetry. */
+  mirror: boolean;
 }
 
 export interface State {

@@ -345,18 +345,28 @@ export interface RoundEInput extends RoundCInput {
 
 const apertureAngle = (a: number) => finite(a, 0.4) * 90;
 
+/** Cut a round (generated, perhaps hand-edited) into the c. */
+export function cutC(shape: PartShape, aperture: number, terminalAngle: number): PartShape {
+  const angle = apertureAngle(aperture);
+  const terminal = finite(terminalAngle, 0);
+  return clipRound(shape, { kind: 'angle', angle, terminal }, { kind: 'angle', angle, terminal }, 'c');
+}
+
+/** Cut a round into the e's bowl: level under the crossbar, open below at the aperture. */
+export function cutE(shape: PartShape, aperture: number, terminalAngle: number, barBottom: number): PartShape {
+  const angle = apertureAngle(aperture);
+  const terminal = finite(terminalAngle, 0);
+  return clipRound(shape, { kind: 'height', y: barBottom }, { kind: 'angle', angle, terminal }, 'e');
+}
+
 /** The c: the round, open on the right at the aperture. */
 export function roundC(input: RoundCInput): PartShape {
-  const angle = apertureAngle(input.aperture);
-  const terminal = finite(input.terminalAngle, 0);
-  return clipRound(round(input), { kind: 'angle', angle, terminal }, { kind: 'angle', angle, terminal }, 'c');
+  return cutC(round(input), input.aperture, input.terminalAngle);
 }
 
 /** The e's bowl: the round, cut under the crossbar and open below at the aperture. */
 export function roundE(input: RoundEInput): PartShape {
-  const angle = apertureAngle(input.aperture);
-  const terminal = finite(input.terminalAngle, 0);
-  return clipRound(round(input), { kind: 'height', y: finite(input.barBottom, finite(input.xHeight, 500) / 2) }, { kind: 'angle', angle, terminal }, 'e');
+  return cutE(round(input), input.aperture, input.terminalAngle, finite(input.barBottom, finite(input.xHeight, 500) / 2));
 }
 
 export interface ArchRInput extends ArchInput {
@@ -367,7 +377,12 @@ export interface ArchRInput extends ArchInput {
 
 /** The r's arm: the arch, cut on its way down the shoulder. */
 export function archR(input: ArchRInput): PartShape {
-  const shape = arch(input);
+  return cutR(arch(input), input.reach, input.terminalAngle);
+}
+
+/** Cut an arch (generated, perhaps hand-edited) into the r's arm. */
+export function cutR(shape: PartShape, reachIn0: number, terminalAngle: number): PartShape {
+  const input = { reach: reachIn0, terminalAngle };
   const limits = [...shape.limits];
   const note = (s: string) => {
     if (!limits.includes(s)) limits.push(s);

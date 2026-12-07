@@ -7,10 +7,10 @@ import { stem, STEM_NODES, type StemInput } from './stem.ts';
 import { arch, ARCH_NODES, type ArchInput } from './arch.ts';
 import { round, ROUND_NODES, type RoundInput } from './round.ts';
 import { crossbar, CROSSBAR_NODES, type CrossbarInput } from './crossbar.ts';
-import { roundC, roundE, archR, ROUND_C_NODES, ROUND_E_NODES, ARCH_R_NODES, type RoundCInput, type RoundEInput, type ArchRInput } from './clip.ts';
+import { roundC, roundE, archR, cutC, cutE, cutR, ROUND_C_NODES, ROUND_E_NODES, ARCH_R_NODES, type RoundCInput, type RoundEInput, type ArchRInput } from './clip.ts';
 
 export * from './types.ts';
-export { stem, arch, round, crossbar, roundC, roundE, archR, STEM_NODES, ARCH_NODES, ROUND_NODES, CROSSBAR_NODES };
+export { stem, arch, round, crossbar, roundC, roundE, archR, cutC, cutE, cutR, STEM_NODES, ARCH_NODES, ROUND_NODES, CROSSBAR_NODES };
 export type { StemInput, ArchInput, RoundInput, CrossbarInput, RoundCInput, RoundEInput, ArchRInput };
 
 export interface PartInputs {
