@@ -84,6 +84,12 @@
           <div class="strip-head">
             <input id="strip-text" type="text" spellcheck="false" autocomplete="off" aria-label="Word strip text" />
             <button id="control" type="button" title="Fill the strip with the control string of the selected letter">Control</button>
+            <select id="export-svg" aria-label="Export as SVG" title="Export outlines as SVG, as the font has them (overlaps merged), to exports/svg in the project folder: the letter in the editor, the word strip's text, or every glyph as its own file">
+              <option value="">Export SVG…</option>
+              <option value="letter">This letter</option>
+              <option value="text">Word strip text</option>
+              <option value="all">Every glyph</option>
+            </select>
           </div>
           <canvas id="strip-canvas" aria-label="Word strip"></canvas>
           <canvas id="rhythm" aria-label="Rhythm strip: stems and gaps at half the x-height, and the white between letters"></canvas>

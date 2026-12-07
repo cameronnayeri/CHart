@@ -10,7 +10,7 @@ It runs locally: Vite and TypeScript in the browser, a small Node file server fo
 
 ## Where it stands
 
-Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was added after them at the owner's request. Their Done-when checks pass. The last full run: 40 test files, 964 tests, all passing.
+Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was added after them at the owner's request. Their Done-when checks pass. The last full run: 42 test files, 975 tests, all passing.
 
 | Phase | Commit | In one line |
 | --- | --- | --- |
@@ -20,7 +20,10 @@ Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was
 | Fix | `423b062` | Scrubbing and typing in letter scope |
 | 8 | `d4fbb7d` | Basic Latin and Windows Western (233 glyphs), accents as components, kerning by side-class groups |
 | 9 | `9cc2437` | Light and Bold masters, weight and optical-size macros, trait weight rules, a Light to Bold variable font |
-| 10 | see `git log` | The letter editor: parts as layers (select, lock, hide), points, edges and whole shapes selected and moved, this letter only by default, zoom and pan, nudge, typed x and y, smooth handles, snapping, a sketch layer and a reference font |
+| 10 | `78158e4` | The letter editor: parts as layers (select, lock, hide), points, edges and whole shapes selected and moved, this letter only by default, zoom and pan, nudge, typed x and y, smooth handles, snapping, a sketch layer and a reference font |
+| After 10 | see `git log` | A double-click launcher for the Mac, SVG export (`src/core/svg.ts`, the Export SVG menu) |
+
+The repository is on GitHub at https://github.com/cameronnayeri/CHart (`main`, public). Push there after each commit. `projects/` is not tracked.
 
 ## The owner and how to work with them
 
@@ -54,6 +57,8 @@ The working copy is built in a cloud workspace and copied to the owner's Mac at 
 - `git pull` and `git checkout` do not work in that folder from the bridge: the connected folder does not allow deleting files, so git cannot replace files or clear its lock. Transfers have been done by packing the changed files plus the new loose objects, `refs/heads/main`, the logs and the index into a tar, copying it over, and extracting with `tar --overwrite -xf`. Then `git log` and `git status` on the Mac confirm it (clean after phases 8 and 9).
 - A stale lock from an earlier attempt sits at `.git/stale-index-lock-panelfix`. It is harmless and can be deleted by hand.
 - `build/review/` on the Mac has the phase 8, 9 and 10 renders.
+- `Launch CHart.command` starts the app on the Mac with a double-click.
+- The Mac folder has no git remote. If the owner wants one, set `origin` to the GitHub repository in `.git/config`; pulling there still cannot replace files through the bridge.
 
 ## Map of the code
 
@@ -93,7 +98,8 @@ Things that are easy to trip over:
 
 Nothing in the phase table. Outside it:
 
-0. **Phase 10's review by eye** (`DECISIONS.md`, phase 10, "For review by eye"): how selecting and dragging feel, this letter only on the n (it moves other letters' spacing a little), whether an arch should follow a stem moved whole, the snapping reach, the reference font's placing, and the editor's height. A key that gives the editor the whole work area was offered and not built.
+- **Adding points to shapes** was asked about and offered, not built. A new point would split an edge without changing the curve, be stored for the whole family so the three masters stay compatible, and belong to the letter or to the part by the editor's switch. Cut letters (c, e, r) would take points through the o and the n.
+- **Phase 10's review by eye** (`DECISIONS.md`, phase 10, "For review by eye"): how selecting and dragging feel, this letter only on the n (it moves other letters' spacing a little), whether an arch should follow a stem moved whole, the snapping reach, the reference font's placing, and the editor's height. A key that gives the editor the whole work area was offered and not built.
 1. **Two readouts from the plan's research section, not built:** a counter-area comparison across n, o, e and a, and the proof showing counter, letter space, word space and line space as one linked set of numbers. These are the most natural next build (a short phase 10).
 2. **Alternates not built:** y with a hooked tail, u with a spur. Capitals have none.
 3. **Snapshot branches** are only partly there: Save as duplicates a project, snapshots compare by A/B flip, but nothing branches from a snapshot.

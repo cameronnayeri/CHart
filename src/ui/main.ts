@@ -17,7 +17,8 @@ import {
 import { type ReferenceFont, readReference } from '../core/reference.ts';
 import { PRESETS, presetProject } from '../core/presets.ts';
 import { PROJECT_VERSION, migrateProject, readProject } from '../core/migrate.ts';
-import { fontInfoOf, namingProblems } from '../core/naming.ts';
+import { fontInfoOf, namingProblems, postScriptNameOf } from '../core/naming.ts';
+import { allGlyphSvgs, glyphSvg, svgFileName, textFileName, textSvg } from '../core/svg.ts';
 import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo, serializeHistory, undo } from '../core/history.ts';
 import type { PartType } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
@@ -957,6 +958,43 @@ $<HTMLButtonElement>('export-otf').addEventListener('click', async () => {
   } catch {
     download(name, bytes);
     setMessage(`Downloaded ${name}`);
+  }
+});
+
+// SVG export (after phase 10): the letter in the editor, the word strip's text, or every
+// glyph, as the font has them, to exports/svg/<font name>/ in the project folder.
+const svgSelect = $<HTMLSelectElement>('export-svg');
+svgSelect.addEventListener('change', async () => {
+  const what = svgSelect.value;
+  svgSelect.value = '';
+  svgSelect.blur(); // the next key belongs to the editor
+  if (!what) return;
+  if (flipped) unflip();
+  const engine = await getEngine();
+  const merge = (shape: Parameters<typeof engine.union>[0]) => engine.union(shape);
+  const dir = `exports/svg/${postScriptNameOf(shownInfo())}`;
+  const files: Record<string, string> =
+    what === 'letter' ? { [svgFileName(state.selected)]: glyphSvg(state.model, state.selected, merge) }
+    : what === 'text' ? { [textFileName(state.text)]: textSvg(state.shown, state.model, state.text, merge) }
+    : allGlyphSvgs(state.model, merge);
+  const names = Object.keys(files);
+  try {
+    let where = '';
+    for (const name of names) {
+      const r = await fetch(`/api/files/${dir}/${encodeURIComponent(name)}`, { method: 'PUT', body: files[name] });
+      if (!r.ok) throw new Error();
+      where = (await r.json()).path;
+    }
+    const folder = where.replace(/[\\/][^\\/]*$/, '');
+    setMessage(names.length === 1 ? `Saved ${where}` : `Saved ${names.length} SVG files in ${folder}`);
+  } catch {
+    // No file server: one file can still be handed over as a download.
+    if (names.length === 1) {
+      const url = URL.createObjectURL(new Blob([files[names[0]]], { type: 'image/svg+xml' }));
+      Object.assign(document.createElement('a'), { href: url, download: names[0] }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(`Downloaded ${names[0]}`);
+    } else setMessage('File server not running: every glyph needs the project folder. Start the app with npm run dev.', true);
   }
 });
 

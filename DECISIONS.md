@@ -1116,3 +1116,33 @@ Renders are in `build/review/phase10-*.png`.
 - **The sketch.** Grey, half strength, over the letter. The pencil's size is in font units (6 by default): a size near the stem weight sketches a stroke at weight.
 - **The editor's height.** The word strip and the proof leave it about a third of the window. Hiding the proof helps. A key that gives the editor the whole work area would be a small addition.
 - **Phase 5 to 9 lists** are still open.
+
+## After phase 10: SVG export, a launcher, GitHub (7 Dec 2026)
+
+Three small things Cameron asked for once the editor was in.
+
+### SVG export
+
+**Export SVG**, a menu with three choices, beside Control above the word strip. (The header has no room left at a 1280 window: one more control there wraps it onto a second line, which pushed the bottom of the parameter panel out of sight and failed a phase 2 browser test. So the menu sits between the editor and the strip, next to the letter and the text it exports.) Files go to `exports/svg/<font name>/` in the project folder, where the font name is the PostScript name of the master on screen (`Untitled-Regular`, `Untitled-Bold`).
+
+| Choice | Writes |
+| --- | --- |
+| This letter | The glyph in the editor, as `a.svg` |
+| Word strip text | The strip's text as outlines, one path per letter, set with its spacing and kerning, as `text-<the text>.svg` |
+| Every glyph | One file per glyph, 233 of them |
+
+- **The outline is the font's own:** every point at a whole unit and overlapping parts merged into one shape, the same numbers the exported OTF holds (`tests/svg.test.ts` compares them). It is not the editor's view of separate parts.
+- **One font unit is one SVG unit.** The baseline is y = 0. A glyph's box is as wide as its advance and runs from the ascender to the descender, grown to hold any ink outside that, so files placed side by side space as the font does.
+- **File names** are production glyph names (`eacute.svg`, `period.svg`), with an underscore after each capital as a UFO does (`A_.svg`), because a Mac's file system would put `A.svg` on top of `a.svg`.
+- A character the font does not have draws nothing in a line of text and keeps a word space, as in the strip.
+- With no file server, one file is handed over as a download; every glyph needs the project folder.
+- Sketches, hidden layers and the reference font are not in an SVG, as they are in no export.
+- No test from phases 1 to 10 changed. New: `tests/svg.test.ts` (8 tests), `tests/app-svg.test.ts` (3 tests).
+
+### A launcher
+
+`Launch CHart.command` in the project folder: double-clicked in Finder it runs `npm run dev` there and opens the app in the browser. It could not be tried from the cloud workspace, so the first double-click on the Mac is its test.
+
+### GitHub
+
+The repository is at https://github.com/cameronnayeri/CHart, on `main`. It is public. `projects/` is not tracked, so no font is in it. The Mac folder has the same commits and no remote yet.

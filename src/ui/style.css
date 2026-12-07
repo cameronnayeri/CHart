@@ -414,6 +414,11 @@ button[aria-pressed='true'] {
   border-width: 0 0 0 1px;
 }
 
+/* SVG export sits with the strip: it exports the letter above it or the text in it. */
+.strip-head select {
+  border-width: 0 0 0 1px;
+}
+
 #strip-text {
   display: block;
   flex: 1;

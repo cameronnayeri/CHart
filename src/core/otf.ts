@@ -26,7 +26,7 @@ export function shapeToPath(s: Shape): Path {
 }
 
 /** The outline with every point at a whole unit, as a UFO stores it. */
-function wholeUnits(contours: Shape): Shape {
+export function wholeUnits(contours: Shape): Shape {
   const q = (p: { x: number; y: number }) => ({ x: r(p.x), y: r(p.y) });
   return contours.map((c) => ({
     start: q(c.start),
