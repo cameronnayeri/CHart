@@ -9,7 +9,7 @@ import { type Pt, type Shape, bounds, pt, translate } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
-import { GENERATORS, NODE_NAMES, contoursOf, cutC, cutE, cutR, cutRoundAt, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
+import { GENERATORS, NODE_NAMES, contoursOf, cutC, cutE, cutR, cutRoundAt, eCutSide, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
 import type { NodeDelta } from './project.ts';
 import { flipPartY, mirrorPart, movePart, rotatePart, turnPart } from './transform.ts';
 import { type Line, LETTERS, recipeOf, stepsOf } from './recipes.ts';
@@ -317,6 +317,21 @@ function hookInput(r: Resolver, stem: number): PartInputs['hook'] {
   };
 }
 
+/** Where the e's bar ends below: its cut. */
+function eBarBottom(r: Resolver): number {
+  return r.get('metrics.xHeight') * r.get('crossbar.height') - (r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight')) / 2;
+}
+
+/**
+ * Choices a construction makes from its values that every master has to share to
+ * interpolate (phase 9), read from the Regular: which side of the round's widest point
+ * the e is cut. Hand edits are left out: they reach every master alike.
+ */
+export function structureOf(project: Project): NonNullable<Project['structure']> {
+  const r = createResolver(project, 'e');
+  return { e: eCutSide(GENERATORS.round(roundInput(r)), eBarBottom(r)) };
+}
+
 function roundInput(r: Resolver): PartInputs['round'] {
   return {
     xHeight: r.get('metrics.xHeight'),
@@ -526,8 +541,10 @@ function build(letter: string, r: Resolver, project: Project, cache?: PartCache)
         shape = cached('round.c', () => cutC(e.shape, aperture, terminalAngle), { ...input, aperture, terminalAngle, edits: editKey(e) }, cache);
         inputs = { ...input, aperture, terminalAngle };
       } else if (step.clip === 'e') {
-        const barBottom = X * r.get('crossbar.height') - (r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight')) / 2;
-        shape = cached('round.e', () => cutE(e.shape, aperture, terminalAngle, barBottom), { ...input, aperture, terminalAngle, barBottom, edits: editKey(e) }, cache);
+        const barBottom = eBarBottom(r);
+        // A Light or Bold master keeps the Regular's side of the widest point (phase 9).
+        const keep = project.structure?.e;
+        shape = cached('round.e', () => cutE(e.shape, aperture, terminalAngle, barBottom, keep), { ...input, aperture, terminalAngle, barBottom, keep: keep ?? '', edits: editKey(e) }, cache);
         inputs = { ...input, aperture, terminalAngle, barBottom };
       }
       push(step.key, 'round', shape, inputs, e);

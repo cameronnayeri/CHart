@@ -358,10 +358,23 @@ export function cutC(shape: PartShape, aperture: number, terminalAngle: number):
 }
 
 /** Cut a round into the e's bowl: level under the crossbar, open below at the aperture. */
-export function cutE(shape: PartShape, aperture: number, terminalAngle: number, barBottom: number): PartShape {
+export function cutE(shape: PartShape, aperture: number, terminalAngle: number, barBottom: number, keep?: 'above' | 'below'): PartShape {
   const angle = apertureAngle(aperture);
   const terminal = finite(terminalAngle, 0);
-  return clipRound(shape, { kind: 'height', y: barBottom }, { kind: 'angle', angle, terminal }, 'e');
+  // Phase 9: a Light or Bold master keeps the cut on the same side of the round's widest
+  // point on the right as the Regular has it, so the e has the same nodes at every weight
+  // and the masters interpolate. A light e's thinner bar would otherwise put the cut above
+  // that point where the Regular's is below it: the point would be cut away in one master
+  // and not the other. Where it is held, the right side runs a hair past the bar.
+  const right = shape.edges.flatMap((e) => e.nodes).find((n) => n.name === 'outer.right');
+  const y = !right || !keep ? barBottom : keep === 'below' ? Math.min(barBottom, right.at.y - 0.5) : Math.max(barBottom, right.at.y + 0.5);
+  return clipRound(shape, { kind: 'height', y }, { kind: 'angle', angle, terminal }, 'e');
+}
+
+/** Which side of the round's widest point on the right the e's cut falls, for these values. */
+export function eCutSide(shape: PartShape, barBottom: number): 'above' | 'below' {
+  const right = shape.edges.flatMap((e) => e.nodes).find((n) => n.name === 'outer.right');
+  return right && barBottom > right.at.y ? 'above' : 'below';
 }
 
 /** The c: the round, open on the right at the aperture. */

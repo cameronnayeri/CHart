@@ -80,11 +80,12 @@ describe('font naming', () => {
 });
 
 describe('project file version and migration', () => {
-  // Phase 8 moved the file to version 3 (kerning pairs); the tests below that read older
-  // files expect the current version, whichever it is.
-  it('is at version 3', () => {
-    expect(PROJECT_VERSION).toBe(3);
-    expect(defaultProject().version).toBe(3);
+  // Phase 8 moved the file to version 3 (kerning pairs), phase 9 to version 4 (masters,
+  // trait rules, optical size); the tests below that read older files expect the current
+  // version, whichever it is.
+  it('is at version 4', () => {
+    expect(PROJECT_VERSION).toBe(4);
+    expect(defaultProject().version).toBe(4);
   });
 
   it('opens a version 1 file from every earlier phase and draws the same letters', () => {

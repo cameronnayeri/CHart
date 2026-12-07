@@ -9,18 +9,24 @@
   <body>
     <header>
       <span>CHart</span>
-      <span class="muted">Phase 8</span>
+      <span class="muted">Phase 9</span>
       <select id="project" aria-label="Project folder" title="The open project: a folder in projects/. Choose another to open it"></select>
       <button id="save-as" type="button" title="Save the open project as a new folder, with its history and snapshots">Save as</button>
       <input id="save-as-name" type="text" spellcheck="false" autocomplete="off" aria-label="Name of the new project folder" placeholder="Folder name, Enter to save" hidden />
       <select id="preset" aria-label="Start a new font from a preset" title="Start a new font from a preset. Undo brings back the one before"></select>
+      <span class="masters" role="group" aria-label="Master">
+        <button id="master-light" type="button" aria-pressed="false" title="Show and edit the Light master: what the weight macro and the trait rules make of the Regular, plus its own values">Light</button>
+        <button id="master-regular" type="button" aria-pressed="true" title="Show and edit the Regular: the values everything is drawn with">Regular</button>
+        <button id="master-bold" type="button" aria-pressed="false" title="Show and edit the Bold master: what the weight macro and the trait rules make of the Regular, plus its own values">Bold</button>
+      </span>
       <span class="spacer"></span>
       <button id="undo" type="button" title="Undo (Cmd+Z or Ctrl+Z)">Undo</button>
       <button id="redo" type="button" title="Redo (Shift+Cmd+Z, Ctrl+Y)">Redo</button>
       <button id="snapshot" type="button" title="Save the current state as a snapshot to compare against">Snapshot</button>
       <select id="snapshot-list" aria-label="Snapshot to compare with (B flips)" title="Snapshot to compare with. B flips between it and the current state"></select>
       <button id="export-otf" type="button">Export OTF</button>
-      <button id="build-release" type="button">Build release</button>
+      <button id="build-release" type="button" title="Build release: compile the master on screen to OTF and TTF with fontmake">Release</button>
+      <button id="build-variable" type="button" title="Build variable: compile the Light, Regular and Bold masters to a variable TTF with fontmake">Variable</button>
       <button id="reset-all" type="button">Reset all</button>
       <button id="theme" type="button">Theme: system</button>
     </header>
@@ -60,6 +66,9 @@
         <span class="muted">pt</span>
         <label for="proof-leading">Line spacing</label>
         <input id="proof-leading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" />
+        <label for="proof-weight">Weight</label>
+        <input id="proof-weight" type="range" min="300" max="700" step="10" title="Set the proof at any weight between the Light and the Bold, interpolated as the variable font does it. Double-click to follow the master on screen" />
+        <span id="proof-weight-label" class="muted"></span>
         <span class="spacer"></span>
         <span id="proof-status" class="muted"></span>
         <button id="proof-print" type="button" title="Print a proof page set in the font: the alphabet, text at the brief's size and a waterfall">Print</button>

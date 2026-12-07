@@ -2,6 +2,7 @@
 
 import type { Model } from '../core/assemble.ts';
 import type { Project } from '../core/project.ts';
+import type { MasterId } from '../core/masters.ts';
 
 export interface View {
   /** W: counters and side spaces filled, letters empty. */
@@ -19,7 +20,16 @@ export interface View {
 }
 
 export interface State {
+  /** The whole project, with its masters: what is saved. */
   project: Project;
+  /** The master on screen (phase 9). */
+  master: MasterId;
+  /** That master as a plain project: what the panel, editor, strip and grid show and edit. */
+  shown: Project;
+  /** For Light and Bold: the master as the weight macro and trait rules make it, before its own values. Null for the Regular. */
+  ruled: Project | null;
+  /** The whole project, when `project` is the shown master (what the panel is given). */
+  family?: Project;
   /** Folder name of the open project (phase 6). */
   projectName: string;
   /** Typed into the panel's filter: rows whose name or id contains it. Empty shows the usual set. */

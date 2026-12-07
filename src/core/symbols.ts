@@ -293,7 +293,7 @@ export const SYMBOL_RECIPES: Record<string, SymbolRecipe> = {
     const w = S * 0.85, yb = desc * 0.82, yt = asc * 0.98, ym = (yb + yt) / 2;
     const x = W * 0.2, delta = (yt - yb) * 0.07, depth = (yt - yb) * 0.11;
     // The ends' curve is as light as a bar, and reaches past it so the terminal clears the stem.
-    const kb = k.sized({ thin: Math.min(k.s.thin, w * 0.8) });
+    const kb = k.sized({ thin: Math.min(k.s.thin, w * 0.8, depth * 0.55) });
     const reach = reachFor(kb, W * 0.17, w);
     const top = kb.hook('hook', { x, line: yt, at: 'top', reach, depth, weight: w });
     const bottom = kb.hook('hook2', { x, line: yb, at: 'bottom', reach, depth, weight: w });
@@ -430,7 +430,7 @@ export const SYMBOL_RECIPES: Record<string, SymbolRecipe> = {
     const hs = H * 0.64;
     // Two s spines, each shorter than a figure: their thin strokes stay under a fifth of
     // their height, as the spine needs.
-    const ks = k.sized({ thin: Math.min(k.s.thin, hs * 0.18) });
+    const ks = k.sized({ thin: Math.min(k.s.thin, hs * 0.18), S: Math.min(k.s.S, hs * 0.27), side: Math.min(k.s.side, hs * 0.27) });
     k.place(() => void ks.spine('spine', { x: 0, height: hs, counter: W * 0.56 }), { dy: H - hs });
     k.place(() => void ks.spine('spine2', { x: 0, height: hs, counter: W * 0.56 }), { dy: -H * 0.14 });
   }),

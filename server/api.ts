@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { findFontmake, buildWithFontmake, checkReleaseFonts, type FontmakeInfo } from './fontmake.ts';
+import { findFontmake, buildWithFontmake, buildVariableWithFontmake, checkReleaseFonts, type FontmakeInfo } from './fontmake.ts';
 
 export interface ApiOptions {
   /** Folder holding project.json, snapshots/ and exports/: the one open at start. */
@@ -245,6 +245,26 @@ export function createApi(opts: ApiOptions) {
         // Phase 6: every release font is checked for what installers and font menus need.
         const checks = result.ok ? await checkReleaseFonts(opts.repoRoot, result.outputs.filter((o) => o.includes(name))) : null;
         return send(res, 200, { ...result, ufo: ufoDir, checks });
+      }
+
+      // POST /api/build-variable  { name, designspace: "<Name>.designspace", files: { "<path>": "<contents>" } }
+      // Phase 9: the designspace and its UFOs go to exports/, the variable TTF to exports/release/.
+      if (route === 'POST /api/build-variable') {
+        const { name, designspace, files } = JSON.parse((await readBody(req)).toString('utf8')) as { name: string; designspace: string; files: Record<string, string> };
+        if (!/^[\w.-]+$/.test(name) || designspace !== `${name}.designspace`) return send(res, 400, { error: 'Invalid font name' });
+        // Start clean: the masters' UFOs and the designspace are written whole.
+        for (const rel of new Set(Object.keys(files).map((f) => f.split('/')[0]))) {
+          if (rel !== designspace && !(rel.startsWith(`${name}-`) && rel.endsWith('.ufo'))) return send(res, 400, { error: `Unexpected file ${rel}` });
+          await rm(safePath(projectDir, `exports/${rel}`)!, { recursive: true, force: true });
+        }
+        for (const [rel, text] of Object.entries(files)) await writeInside(projectDir, `exports/${rel}`, text);
+        const fm = await getFontmake();
+        if (!fm.available || !fm.path) return send(res, 200, { ok: false, outputs: [], log: 'fontmake was not found. Run: npm run setup:fontmake' });
+        const outDir = safePath(projectDir, 'exports/release')!;
+        await mkdir(outDir, { recursive: true });
+        const result = await buildVariableWithFontmake(fm.path, safePath(projectDir, `exports/${designspace}`)!, outDir);
+        const checks = result.ok ? await checkReleaseFonts(opts.repoRoot, result.outputs) : null;
+        return send(res, 200, { ...result, checks });
       }
 
       return send(res, 404, { error: `No route for ${route}` });

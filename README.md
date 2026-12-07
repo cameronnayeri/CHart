@@ -10,7 +10,7 @@ Needs Node 22.12 or newer and Python 3.10 or newer.
 
 ```sh
 npm install
-npm run setup:fontmake   # creates .venv with fontmake, for release builds and font checks
+npm run setup:fontmake   # creates .venv with fontmake, for release builds and font checks; run again when requirements.txt changes
 ```
 
 ## Use
@@ -29,7 +29,7 @@ Open http://127.0.0.1:5173.
 | Rhythm strip | A slice at half the x-height (stems and gaps as bars), and the white between each pair of letters against the ideal line. Orange means a gap is off by more than the tolerance | Look. R hides it |
 | Word line | Real words made only of the letters that exist | Click a letter to select it |
 | Letters | Every glyph, in build order: a to z, the capitals, the figures, then the marks, punctuation and symbols, then the accented letters. Cells out of sight are drawn when they scroll into view. A dark border marks the letters the last edit changed, an orange name a letter that carries its own offsets | Click to select |
-| Proof | A paragraph and a waterfall from 8 to 72 pt, set in the live font with its kerning: sentences with punctuation, numbers and accented words | Edit the text. Change the size (defaults to the brief's size) and the line spacing. Print a proof page. Hide or show it |
+| Proof | A paragraph and a waterfall from 8 to 72 pt, set in the live font with its kerning: sentences with punctuation, numbers and accented words. The Weight slider sets it at any weight from Light to Bold, interpolated as the variable font does it; double-click it to follow the master on screen | Edit the text. Change the size (defaults to the brief's size) and the line spacing. Print a proof page. Hide or show it |
 
 | Control | Does |
 | --- | --- |
@@ -38,6 +38,9 @@ Open http://127.0.0.1:5173.
 | Filter | In the panel head: shows only the parameters whose name contains what you type, from every group. Escape clears it |
 | New from… | Starts a new font from a preset (grotesque, humanist, geometric) or blank. Presets write the starting offsets (m, r, u narrower than the n, c narrower than the o, a shorter t) as letter offsets you can change or remove. One step of undo |
 | Construction | In the Letter group of a, l and t: single- or double-storey a, plain or tailed l, hooked or straight t |
+| Light / Regular / Bold | The master on screen. The Regular is the project's own values. The Light and Bold are made from it by the weight macro (their stem weight moves contrast, counter widths, spacing, the dot and the hooks with it) and the trait rules, plus whatever you change while they are shown, stored as theirs. In them, grey is what the rules give, and reset goes back to it |
+| Weight rules | In the panel with a Light or Bold shown (or Show: all): for each trait, consistent (the same at every weight) or exaggerated (further from neutral in the Bold, nearer in the Light) |
+| Drawn for | In Name and brief: the optical size. Setting it moves x-height, counter width, spacing, aperture and contrast together, from the size the values are drawn for; setting it back undoes it |
 | Undo / Redo | Every change, with no limit. Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y elsewhere). A drag or a scrub is one step. Saved with the project as `history.json` |
 | Snapshot | Saves the current state to `snapshots/`. The list next to it chooses which snapshot B compares against |
 | B | Flips between the current state and the chosen snapshot (the latest by default), proof included |
@@ -50,7 +53,8 @@ Open http://127.0.0.1:5173.
 | G | Metric lines on or off |
 | R | Rhythm strip on or off |
 | Export OTF | Writes `exports/<PostScript name>.otf` in the project folder, named from Name and brief (`Untitled-Regular.otf` until you name it). Downloads it instead if the file server is not running |
-| Build release | Writes the UFO to `exports/`, compiles OTF and TTF with fontmake into `exports/release/`, and checks them for what installers and font menus need. The status line says whether the checks passed |
+| Release | Writes the UFO of the master on screen to `exports/`, compiles OTF and TTF with fontmake into `exports/release/`, and checks them for what installers and font menus need. The status line says whether the checks passed |
+| Variable | Writes the designspace and the Light, Regular and Bold UFOs to `exports/`, compiles a variable TTF (weight 300 to 700) with fontmake into `exports/release/`, and checks it |
 | Print | In the Proof bar: one page set in the font, for reading on paper |
 | Reset all | Every parameter, offset and hand edit back to its default (the names and the brief stay). The button becomes Undo reset until the next change, and the undo key takes it back too |
 | Theme | Cycles system, light and dark |
@@ -76,7 +80,7 @@ Each font is a folder in `projects/` (not tracked by git: they are your files):
 | `project.json` | Everything about the font that differs from the defaults: names, brief, values, offsets, hand edits, constructions, spacing offsets, kerning. Saved a moment after each change, written whole so a crash cannot leave half a file |
 | `history.json` | The undo history |
 | `snapshots/` | Snapshots for the A/B flip |
-| `exports/` | Exported OTF, the UFO, and `release/` with fontmake's OTF and TTF |
+| `exports/` | Exported OTF, the UFOs and the designspace, and `release/` with fontmake's OTF, TTF and variable TTF |
 
 The file carries a version number. A file from an older version is brought up to date when it opens, and the first save keeps the old one as `project.v1.json`. A file from a newer version opens read-only. `PROJECT_DIR=projects/<name> npm run dev` opens a given folder.
 
@@ -109,6 +113,8 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `src/core/accents.ts` | The marks, and which base and marks make each accented letter |
 | `src/core/kerning.ts` | Kerning groups from the side classes, pair lookup, storage, and the UFO groups and kerning |
 | `src/core/gpos.ts` | The GPOS kern table for the live font, and adding a table to a compiled font |
+| `src/core/masters.ts` | The Light and Bold masters: the weight macro, the trait rules, a master's own values, the optical-size macro |
+| `src/core/variable.ts` | The masters as fonts, their compatibility, interpolation between them, and the designspace |
 | `src/core/naming.ts` | Font names: defaults, PostScript name, the four-style menu model, problems an installer would have |
 | `src/core/migrate.ts` | Reads a project file of any version: one migration per version step |
 | `src/core/presets.ts` | The grotesque, humanist and geometric presets, and the starting offsets they write |
@@ -121,5 +127,5 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `server/` | Local file server and the fontmake runner |
 | `scripts/` | fontmake setup, and `check_font.py` (fontTools and OTS checks on compiled fonts, with the install checks) |
 | `spikes/boolean/` | Comparison of PathKit, CanvasKit and paper.js, with results |
-| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters). Phase 8: `charset.test.ts` (with golden glyphs in `tests/golden/*-phase8.json`), `kerning.test.ts`, `app-kerning.test.ts` |
+| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters). Phase 8: `charset.test.ts` (with golden glyphs in `tests/golden/*-phase8.json`), `kerning.test.ts`, `app-kerning.test.ts`. Phase 9: `masters.test.ts` (masters, macros, rules, compatibility, kinks), `variable.test.ts` (designspace, fontTools' interpolation check, the variable TTF from fontmake), `app-masters.test.ts` |
 | `projects/` | Project folders, one per font. Not tracked by git |

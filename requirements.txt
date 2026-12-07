@@ -2,3 +2,7 @@
 fontmake==3.12.2
 skia-pathops==0.9.2
 opentype-sanitizer==9.2.0
+# Phase 8: shaping text with the kern feature in the kerning tests.
+uharfbuzz==0.57.0
+# Phase 9: fontTools' interpolation check on the designspace (contour matching).
+munkres==3.0.0

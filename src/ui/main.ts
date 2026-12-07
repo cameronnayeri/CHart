@@ -18,6 +18,10 @@ import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo
 import type { PartType } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
 import { storeKern } from '../core/kerning.ts';
+import {
+  type MasterId, MASTERS, MASTER_LABEL, masterProject, ruledMaster, resetMasterValue, setOpticalSize, storeMasterEdit, storeTraitRule,
+} from '../core/masters.ts';
+import { writeDesignspace } from '../core/variable.ts';
 import type { Side } from '../core/spacing.ts';
 import { controlString } from '../core/words.ts';
 import { resetValue, setLetterValue, setValue } from '../core/resolve.ts';
@@ -43,6 +47,9 @@ const cache: PartCache = new Map();
 const firstProject = defaultProject();
 const state: State = {
   project: firstProject,
+  master: 'regular',
+  shown: firstProject,
+  ruled: null,
   projectName: '',
   filter: '',
   model: buildModel(firstProject, cache),
@@ -109,31 +116,48 @@ function setSide(side: Side, value: number) {
   const current = side === 'left' ? letter.lsb : letter.rsb;
   if (info.members.length > 1) {
     const auto = current - info.letterOffset - info.classOffset;
-    update(storeSideOffset(state.project, 'class', letter.name, side, Math.round(value - info.letterOffset - auto)));
+    edit(storeSideOffset(state.shown, 'class', letter.name, side, Math.round(value - info.letterOffset - auto)));
   } else {
     const auto = current - info.letterOffset;
-    update(storeSideOffset(state.project, 'letter', letter.name, side, Math.round(value - auto)));
+    edit(storeSideOffset(state.shown, 'letter', letter.name, side, Math.round(value - auto)));
   }
 }
 
+/**
+ * An edit to the master on screen (phase 9): made on that master as a plain project,
+ * then stored in the project, as the Regular's values or as the Light's or Bold's own.
+ */
+function edit(shown: Project) {
+  update(storeMasterEdit(state.project, state.master, shown));
+}
+
+/** What the panel, the word strip and the grid are given: the shown master in place of the project. */
+const shownState = (): State => ({ ...state, project: state.shown, family: state.project });
+
 const panel = createPanel($('rows'), {
-  set: (id, value) => update(state.scope === 'letter' ? setLetterValue(state.project, state.selected, id, value) : setValue(state.project, id, value)),
-  reset: (id) => update(state.scope === 'letter' ? storeLetterOffset(state.project, state.selected, id, undefined) : resetValue(state.project, id)),
-  setLetter: (id, value) => update(setLetterValue(state.project, state.selected, id, value)),
-  resetLetter: (id) => update(storeLetterOffset(state.project, state.selected, id, undefined)),
+  set: (id, value) => edit(state.scope === 'letter' ? setLetterValue(state.shown, state.selected, id, value) : setValue(state.shown, id, value)),
+  // In the Light or Bold, reset goes back to what the rules give, not to the default.
+  reset: (id) => state.scope === 'letter'
+    ? edit(storeLetterOffset(state.shown, state.selected, id, undefined))
+    : state.master === 'regular' ? edit(resetValue(state.shown, id)) : update(resetMasterValue(state.project, state.master, id)),
+  setLetter: (id, value) => edit(setLetterValue(state.shown, state.selected, id, value)),
+  resetLetter: (id) => edit(storeLetterOffset(state.shown, state.selected, id, undefined)),
   setSide,
-  resetSide: (side, scope) => update(storeSideOffset(state.project, scope, state.selected, side, undefined)),
-  resetShape: (part: PartType) => update(resetPartShape(state.project, part)),
-  resetWholeLetter: () => update(resetLetter(state.project, state.selected)),
-  setRecipe: (choice) => update(storeRecipe(state.project, state.selected, choice)),
+  resetSide: (side, scope) => edit(storeSideOffset(state.shown, scope, state.selected, side, undefined)),
+  resetShape: (part: PartType) => edit(resetPartShape(state.shown, part)),
+  resetWholeLetter: () => edit(resetLetter(state.shown, state.selected)),
+  setRecipe: (choice) => edit(storeRecipe(state.shown, state.selected, choice)),
+  // Names, the brief, the trait rules and the optical size belong to the whole family.
   setFontInfo: (key, value) => update(storeFontInfo(state.project, key, value)),
   setBrief: (brief) => update(storeBrief(state.project, brief)),
+  setTraitRule: (id, rule) => update(storeTraitRule(state.project, id, rule)),
+  setOpticalSize: (size) => update(setOpticalSize(state.project, size)),
   begin: () => beginGesture(),
   end: () => endGesture(),
 });
-const editor = createEditor($<HTMLCanvasElement>('editor'), () => state, {
+const editor = createEditor($<HTMLCanvasElement>('editor'), shownState, {
   status: (text) => (statusLeft.textContent = text),
-  edit: (target, delta) => update(storeNodeDelta(state.project, target, delta)),
+  edit: (target, delta) => edit(storeNodeDelta(state.shown, target, delta)),
   begin: () => beginGesture(),
   end: () => endGesture(),
 });
@@ -143,11 +167,11 @@ function setStripText(text: string) {
   strip.draw();
   rhythm.draw();
 }
-const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputElement>('strip-text'), () => state, {
+const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputElement>('strip-text'), shownState, {
   select,
   text: setStripText,
-  side: (scope, letter, side, offset) => update(storeSideOffset(state.project, scope, letter, side, offset)),
-  kern: (key, value) => update(storeKern(state.project, key, value)),
+  side: (scope, letter, side, offset) => edit(storeSideOffset(state.shown, scope, letter, side, offset)),
+  kern: (key, value) => edit(storeKern(state.shown, key, value)),
   status: (text) => (statusLeft.textContent = text),
   hover: (h) => rhythm.setHover(h),
   begin: () => beginGesture(),
@@ -155,7 +179,7 @@ const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputEleme
 });
 const rhythm = createRhythm($<HTMLCanvasElement>('rhythm'), () => state, () => ({ geometry: strip.geometry(), slots: strip.slots() }));
 const wordLine = createWordLine($<HTMLCanvasElement>('words-canvas'), () => state, select);
-const letters = createLetters($('letter-cells'), () => state, select);
+const letters = createLetters($('letter-cells'), shownState, select);
 
 $<HTMLButtonElement>('control').addEventListener('click', () => {
   const text = controlString(state.selected);
@@ -165,7 +189,7 @@ $<HTMLButtonElement>('control').addEventListener('click', () => {
 
 function redraw() {
   const t0 = performance.now();
-  panel.refresh(state);
+  panel.refresh(shownState());
   editor.draw();
   strip.draw();
   rhythm.draw();
@@ -182,6 +206,7 @@ const proof = createProof(
   {
     root: $('proof'), text: $<HTMLTextAreaElement>('proof-text'), waterfall: $('proof-waterfall'),
     size: $<HTMLInputElement>('proof-size'), leading: $<HTMLInputElement>('proof-leading'),
+    weight: $<HTMLInputElement>('proof-weight'), weightLabel: $('proof-weight-label'),
     toggle: $<HTMLButtonElement>('proof-toggle'), status: $('proof-status'),
   },
   () => state,
@@ -240,14 +265,21 @@ function stepBack(forward: boolean) {
 undoButton.addEventListener('click', () => stepBack(false));
 redoButton.addEventListener('click', () => stepBack(true));
 
+/** The master on screen, from the project: its project, its ruled form and its model. */
+function buildShown() {
+  state.shown = masterProject(state.project, state.master);
+  state.ruled = state.master === 'regular' ? null : ruledMaster(state.project, state.master);
+  state.model = buildModel(state.shown, cache);
+}
+
 /** Draw a project: rebuild the model and every region. */
-function show(project: Project, save: boolean) {
-  if (project === state.project && !flipped) return;
+function show(project: Project, save: boolean, force = false) {
+  if (project === state.project && !flipped && !force) return;
   const t0 = performance.now();
   lastEditAt = t0;
   const before = state.model;
   state.project = project;
-  state.model = buildModel(project, cache);
+  buildShown();
   // Changed glyphs, among those built before: the letters, and the other glyphs that were
   // on screen (phase 8). Comparing every glyph would build them all on every edit.
   const shown = letters.visible();
@@ -337,7 +369,7 @@ function flip() {
   if (!chosen) return setMessage('No snapshot yet: Snapshot saves one');
   flipped = { project: state.project, model: state.model, name: chosen.snap.name };
   state.project = chosen.snap.project;
-  state.model = buildModel(chosen.snap.project, cache);
+  buildShown();
   redraw();
   proof.schedule(performance.now());
   setMessage(`${chosen.snap.name}: B to return`);
@@ -346,8 +378,8 @@ function flip() {
 function unflip() {
   if (!flipped) return;
   state.project = flipped.project;
-  state.model = flipped.model;
   flipped = null;
+  buildShown();
   redraw();
   proof.schedule(performance.now());
   setMessage('');
@@ -370,8 +402,29 @@ function showScope() {
 scopeButton.addEventListener('click', () => {
   state.scope = state.scope === 'all' ? 'letter' : 'all';
   showScope();
-  panel.refresh(state);
+  panel.refresh(shownState());
 });
+
+// ---------- masters (phase 9) ----------
+
+function showMasterButtons() {
+  for (const m of MASTERS) {
+    const b = $<HTMLButtonElement>(`master-${m}`);
+    b.setAttribute('aria-pressed', String(m === state.master));
+    b.classList.toggle('active', m === state.master);
+  }
+}
+function setMaster(m: MasterId) {
+  if (flipped) unflip();
+  if (m === state.master) return;
+  state.master = m;
+  remember('master', m);
+  showMasterButtons();
+  show(state.project, false, true);
+  proof.layout();
+  setMessage(m === 'regular' ? '' : `${MASTER_LABEL[m]} master: edits are stored as the ${MASTER_LABEL[m]}'s own. Its stem weight sets the weight macro.`);
+}
+for (const m of MASTERS) $<HTMLButtonElement>(`master-${m}`).addEventListener('click', () => setMaster(m));
 
 // ---------- header ----------
 
@@ -380,7 +433,7 @@ function setShowAll(all: boolean) {
   state.showAll = all;
   showAllButton.textContent = all ? 'Show: all' : 'Show: default';
   remember('show-all', all ? '1' : '0');
-  panel.refresh(state);
+  panel.refresh(shownState());
 }
 showAllButton.addEventListener('click', () => setShowAll(!state.showAll));
 
@@ -684,8 +737,11 @@ function download(name: string, data: ArrayBuffer) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Names for a static font of the master on screen: the Light and Bold are styles of the family. */
+const shownInfo = () => (state.master === 'regular' ? fontInfoOf(state.project) : { ...fontInfoOf(state.project), style: MASTER_LABEL[state.master] });
+
 $<HTMLButtonElement>('export-otf').addEventListener('click', async () => {
-  const src = toFontSource(state.model, fontInfoOf(state.project));
+  const src = toFontSource(state.model, shownInfo(), state.shown);
   const bytes = buildOtf(src, await getEngine());
   const name = fontFileName(src, 'otf');
   try {
@@ -704,7 +760,7 @@ buildButton.addEventListener('click', async () => {
   buildButton.disabled = true;
   setMessage('Building with fontmake…');
   try {
-    const src = toFontSource(state.model, fontInfoOf(state.project));
+    const src = toFontSource(state.model, shownInfo(), state.shown);
     const r = await fetch('/api/build', { method: 'POST', body: JSON.stringify({ name: postScriptName(src), ufo: writeUfo(src) }) });
     const body = await r.json();
     if (body.ok) {
@@ -721,8 +777,32 @@ buildButton.addEventListener('click', async () => {
   }
 });
 
+// Phase 9: the variable font, from the three masters.
+const buildVariableButton = $<HTMLButtonElement>('build-variable');
+buildVariableButton.addEventListener('click', async () => {
+  buildVariableButton.disabled = true;
+  setMessage('Building the variable font with fontmake…');
+  try {
+    const { files, designspace, base } = writeDesignspace(state.project);
+    const r = await fetch('/api/build-variable', { method: 'POST', body: JSON.stringify({ name: base, designspace, files }) });
+    const body = await r.json();
+    if (body.ok) {
+      const failed = ((body.checks ?? []) as { path: string; ok: boolean; problems: string[] }[]).filter((c) => !c.ok);
+      const checked = body.checks ? (failed.length ? `. Checks failed: ${failed.map((c) => c.problems.join('; ')).join(' · ')}` : '. Install checks passed') : '';
+      setMessage(`Variable font built: ${(body.outputs as string[]).map((p) => p.split(/[\\/]/).pop()).join(', ')} in exports/release, Light to Bold, from ${designspace} in exports${checked}`, failed.length > 0);
+    } else setMessage(body.error ?? body.log ?? 'Variable build failed', true);
+  } catch {
+    setMessage('File server not running. Start the app with npm run dev.', true);
+  } finally {
+    buildVariableButton.disabled = false;
+  }
+});
+
 // ---------- start ----------
 
+const savedMaster = recall('master');
+if (savedMaster && (MASTERS as readonly string[]).includes(savedMaster)) state.master = savedMaster as MasterId;
+showMasterButtons();
 state.text = recall('strip-text') ?? DEFAULT_TEXT;
 strip.setText(state.text);
 state.view.rhythm = recall('rhythm') !== '0';
@@ -741,7 +821,7 @@ Object.assign(window, {
     stripGeometry: () => strip.geometry(),
     words: () => wordLine.words(),
     commit: (p: Project) => update(p),
-    resolve: (id: string) => createResolver(state.project).get(id),
+    resolve: (id: string) => createResolver(state.shown).get(id),
     canUndo: () => canUndo(history),
     canRedo: () => canRedo(history),
     savedAll: () => saveTimer === undefined && saving === 0,

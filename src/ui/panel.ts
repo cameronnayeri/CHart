@@ -14,6 +14,7 @@ import { type FontInfoKey, FONT_INFO_DEFAULTS, fontInfoOf, namingProblems } from
 import type { Side } from '../core/spacing.ts';
 import { type Letter, groupOf } from '../core/assemble.ts';
 import type { State } from './state.ts';
+import { type TraitRule, MASTER_DEFAULTS, MASTER_LABEL, TRAIT_IDS, opticalSizeOf, traitRuleOf } from '../core/masters.ts';
 
 export interface PanelActions {
   /** Set a value in the current scope: the shared value, or the selected letter's. */
@@ -37,6 +38,10 @@ export interface PanelActions {
   setFontInfo(key: FontInfoKey, value: string): void;
   /** Set the brief: what the font is for, and at what size. */
   setBrief(brief: { use?: string; size?: number }): void;
+  /** Set a trait's weight rule (phase 9). */
+  setTraitRule(id: string, rule: TraitRule): void;
+  /** Set the size the font is drawn for: the optical-size macro (phase 9). */
+  setOpticalSize(size: number): void;
   /** A scrub starts and ends: one step of undo. */
   begin(): void;
   end(): void;
@@ -80,6 +85,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
   let rows: Row[] = [];
   let sideRows: SideRow[] = [];
   let textRows: TextRow[] = [];
+  let ruleButtons: { id: string; button: HTMLButtonElement }[] = [];
   let built = '';
   let namesAbout: HTMLSpanElement | null = null;
 
@@ -319,7 +325,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
     const recipe = state.project.letters[state.selected]?.recipe ?? '';
     const filter = state.filter.trim().toLowerCase();
-    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}|${filter}`;
+    const key = `${state.master}|${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}|${filter}`;
     if (key === built) return;
     if (scrubbing && rows.length) return;
     built = key;
@@ -337,6 +343,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     rows = [];
     sideRows = [];
     textRows = [];
+    ruleButtons = [];
     namesAbout = null;
     if (filter) {
       // Filtering searches every parameter by name and id, whatever the letter reads
@@ -375,6 +382,12 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       const n = Number(v.trim().replace(',', '.'));
       if (Number.isFinite(n) && n > 0) actions.setBrief({ size: n });
     }));
+    // Phase 9: the optical-size macro. Setting it moves x-height, widths, spacing,
+    // aperture and contrast together, from the size the values were drawn for.
+    textRows.push(makeTextRow('optical-size', 'Drawn for', 'Optical size: the size in points the font is drawn for. Changing it moves x-height, counter widths, spacing, aperture and contrast together, larger and looser for small text, tighter for display. Changing it back undoes the move', (st) => String(opticalSizeOf(st.project)), (v) => {
+      const n = Number(v.trim().replace(',', '.'));
+      if (Number.isFinite(n) && n > 0) actions.setOpticalSize(n);
+    }, '12'));
     const visible = (d: ParamDef) => state.showAll || d.defaultView;
     // The capitals' and figures' values have a group of their own (phase 7), shown for a
     // capital or a figure, or with Show all; they stay out of Font and Spacing.
@@ -383,6 +396,26 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       if (!defs.length) continue;
       group(g);
       for (const d of defs) rows.push(makeRow(d));
+    }
+    // Phase 9: each trait's rule for how it changes with weight, shown with a Light or
+    // Bold master on screen (where the rules apply) or with Show: all.
+    if (state.master !== 'regular' || state.showAll) {
+      group('Weight rules', `How each trait changes from the Regular to the Light and the Bold: consistent keeps its value, exaggerated moves it further from neutral as the weight moves away. ${state.master === 'regular' ? '' : `Showing the ${MASTER_LABEL[state.master]}.`}`);
+      for (const id of TRAIT_IDS) {
+        const el = document.createElement('div');
+        el.className = 'rule-row';
+        const label = document.createElement('span');
+        label.textContent = SCHEMA.find((d) => d.id === id)!.label;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = `rule-${id}`;
+        button.className = 'rule';
+        button.title = 'Switch between consistent and exaggerated';
+        button.addEventListener('click', () => actions.setTraitRule(id, button.textContent === 'consistent' ? 'exaggerated' : 'consistent'));
+        el.append(label, button);
+        root.append(el);
+        ruleButtons.push({ id, button });
+      }
     }
     const capsShown = state.showAll || groupOf(state.selected) !== 'lower';
     if (capsShown) {
@@ -469,20 +502,37 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       namesAbout.textContent = problems.join(' ');
       namesAbout.classList.toggle('warn', problems.length > 0);
     }
+    for (const { id, button } of ruleButtons) {
+      const rule = traitRuleOf(state.project, id);
+      button.textContent = rule;
+      button.classList.toggle('exaggerated', rule === 'exaggerated');
+    }
     const font = createResolver(state.project);
     const own = createResolver(state.project, state.selected);
+    // In a Light or Bold master, a value is compared with what the weight macro and the
+    // trait rules give it (phase 9): that is the grey value, and a row is marked when the
+    // master has its own.
+    const ruled = state.ruled ? createResolver(state.ruled) : null;
     for (const row of rows) {
       // In letter scope (and in the Letter group) a row shows the letter's value, with
       // what the letter inherits in grey, and is marked when the letter carries an offset.
       const forLetter = row.kind === 'offset' || state.scope === 'letter';
       const e = (forLetter ? own : font).explain(row.def.id);
       const value = forLetter ? e.value : e.shared;
-      const inherited = forLetter ? e.shared : e.inherited;
-      const changed = forLetter ? e.offsetChanged : e.changed;
+      let fromRules = !forLetter && ruled ? ruled.explain(row.def.id).shared : null;
+      let changed = forLetter ? e.offsetChanged : fromRules !== null ? Math.abs(value - fromRules) > 1e-9 : e.changed;
+      // A master's stem is the weight macro's input: grey is the default, the Regular's
+      // stem times the master's ratio, and it is marked once set.
+      if (fromRules !== null && row.def.id === 'weight.stem' && state.family && state.master !== 'regular') {
+        const regular = createResolver(state.family).get('weight.stem');
+        fromRules = Math.round(regular * MASTER_DEFAULTS[state.master].ratio);
+        changed = state.family.masters?.[state.master]?.stem !== undefined;
+      }
+      const inherited = forLetter ? e.shared : fromRules ?? e.inherited;
       row.value = value;
       if (document.activeElement !== row.input) row.input.value = format(row.def, value);
       row.inherited.textContent = format(row.def, inherited);
-      row.inherited.title = forLetter ? `What ${state.selected} inherits` : row.def.formula ? `Inherits ${row.def.formula}` : 'Default';
+      row.inherited.title = forLetter ? `What ${state.selected} inherits` : fromRules !== null ? `What the ${MASTER_LABEL[state.master]}'s weight and rules give` : row.def.formula ? `Inherits ${row.def.formula}` : 'Default';
       row.el.classList.toggle('changed', changed);
       row.resetButton.title = forLetter ? `Remove ${state.selected}'s offset: back to ${format(row.def, inherited)}` : `Back to ${format(row.def, inherited)}`;
       row.resetButton.tabIndex = changed ? 0 : -1;

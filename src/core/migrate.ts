@@ -55,6 +55,8 @@ const MIGRATIONS: Record<number, (raw: Raw) => string[]> = {
    * file without a stored terminal angle takes the new default, as it has since then.)
    */
   2: () => [],
+  /** 3 to 4 (phase 9). Masters, trait rules and the optical size are new and optional: nothing changes. */
+  3: () => [],
 };
 
 export interface ReadResult {

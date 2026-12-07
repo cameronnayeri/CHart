@@ -51,6 +51,8 @@ body {
 
 body {
   display: grid;
+  /* One column no wider than the window, whatever the header holds (phase 9). */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   background: var(--bg);
   color: var(--fg);
@@ -633,4 +635,69 @@ select:focus-visible {
     overflow: hidden;
     line-height: 1.25 !important;
   }
+}
+
+/* Phase 9: the master switch, the weight rules, the proof's weight. */
+.masters {
+  display: inline-flex;
+  gap: 0;
+}
+
+.masters button {
+  border-radius: 0;
+}
+
+.masters button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.masters button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.masters button[aria-pressed='true'] {
+  color: var(--select);
+  border-color: var(--select);
+}
+
+.rule-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 12px;
+}
+
+.rule {
+  font-family: var(--mono);
+  font-size: 11px;
+  min-width: 96px;
+}
+
+.rule.exaggerated {
+  color: var(--changed);
+}
+
+#proof-weight {
+  width: 120px;
+}
+
+/* The header wraps on a narrow window instead of widening the page (phase 9). */
+header {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Fixed widths, so the header does not change width (and wrap differently) when the project list loads. */
+#project {
+  width: 124px;
+}
+
+#snapshot-list {
+  width: 112px;
+}
+
+header button {
+  padding-left: 7px;
+  padding-right: 7px;
 }

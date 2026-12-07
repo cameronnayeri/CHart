@@ -8,15 +8,16 @@ import { ALTERNATES } from './recipes.ts';
 import { type FontInfo, type FontInfoKey, FONT_INFO_DEFAULTS, FONT_INFO_KEYS, MAX_NAME } from './naming.ts';
 import { GLYPHS, groupOf } from './assemble.ts';
 import { kernGroupOf, validKernKey } from './kerning.ts';
+import type { MasterData } from './masters.ts';
 
 const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
 /**
  * Version of the file format. Every change ships with a migration in migrate.ts.
  * 1: phases 1 to 5. 2: phase 6 (font names; the hook measured as in phase 5).
- * 3: phase 8 (kerning).
+ * 3: phase 8 (kerning). 4: phase 9 (masters, trait rules, optical size).
  */
-export const PROJECT_VERSION = 3;
+export const PROJECT_VERSION = 4;
 
 /**
  * A hand edit: how far a node (or a handle, `outer.apex.out`) moved from where the
@@ -69,6 +70,18 @@ export interface Project {
   sideClasses?: Record<string, number>;
   /** Kerning pairs (phase 8, kerning.ts), keyed `first|second`, each a group (`@id`) or a glyph. Absent when empty. */
   kerning?: Record<string, number>;
+  /** The Light and Bold masters (phase 9, masters.ts): their stem, place on the weight axis, and own values. Absent when they follow the defaults. */
+  masters?: Partial<Record<'light' | 'bold', MasterData>>;
+  /** Each trait's weight rule where it differs from the default (phase 9). */
+  traitRules?: Record<string, 'consistent' | 'exaggerated'>;
+  /** The size in points the values are drawn for (phase 9, the optical-size macro). Absent: 12. */
+  opticalSize?: number;
+  /**
+   * Set only on a Light or Bold master as masterProject builds it, never saved: choices
+   * the Regular's construction made that the master has to share to interpolate
+   * (assemble.ts, structureOf).
+   */
+  structure?: { e?: 'above' | 'below' };
 }
 
 export function defaultProject(): Project {
@@ -181,7 +194,111 @@ export function sanitizeProject(raw: unknown): Project {
     for (const [key, value] of Object.entries(raw.kerning)) if (isNum(value) && value !== 0 && validKernKey(key, known.glyphs, known.groups)) kerning[key] = Math.round(value);
     if (Object.keys(kerning).length) p.kerning = kerning;
   }
+  // Phase 9: masters, trait rules, optical size.
+  if (isObj(raw.masters)) {
+    const masters: Partial<Record<'light' | 'bold', MasterData>> = {};
+    for (const id of ['light', 'bold'] as const) {
+      const src = raw.masters[id];
+      if (!isObj(src)) continue;
+      const m: MasterData = {};
+      if (isNum(src.stem) && src.stem > 0) m.stem = src.stem;
+      if (isNum(src.location) && src.location >= 1 && src.location <= 1000) m.location = Math.round(src.location);
+      const own = readOwn(src.own);
+      if (own) m.own = own;
+      if (Object.keys(m).length) masters[id] = m;
+    }
+    if (Object.keys(masters).length) p.masters = masters;
+  }
+  if (isObj(raw.traitRules)) {
+    const rules: Record<string, 'consistent' | 'exaggerated'> = {};
+    for (const [id, rule] of Object.entries(raw.traitRules)) {
+      if (hasParam(id) && paramDef(id).group === 'Traits' && (rule === 'consistent' || rule === 'exaggerated')) rules[id] = rule;
+    }
+    if (Object.keys(rules).length) p.traitRules = rules;
+  }
+  if (isNum(raw.opticalSize) && raw.opticalSize >= 4 && raw.opticalSize <= 144 && raw.opticalSize !== 12) p.opticalSize = raw.opticalSize;
   return p;
+}
+
+/**
+ * A master's own values and deltas, read from a file: the same sections as a project,
+ * where null means "removed in this master". Anything that is not a known value, part,
+ * letter, class or pair is dropped.
+ */
+function readOwn(raw: unknown): Record<string, unknown> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out: Record<string, unknown> = {};
+  const num = (v: unknown) => isNum(v) || v === null;
+  for (const section of [...FONT_SECTIONS]) {
+    const src = raw[section];
+    if (!isObj(src)) continue;
+    const bag: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(src)) if (num(v) && hasParam(`${section}.${k}`) && `${section}.${k}` !== 'metrics.upm') bag[k] = v;
+    if (Object.keys(bag).length) out[section] = bag;
+  }
+  if (isObj(raw.parts)) {
+    const parts: Record<string, unknown> = {};
+    for (const part of PART_TYPES) {
+      const src = raw.parts[part];
+      if (src === null) parts[part] = null;
+      if (!isObj(src)) continue;
+      const data: Record<string, unknown> = {};
+      if (isObj(src.adjust)) {
+        const a: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(src.adjust)) if (num(v) && hasParam(`${part}.${k}`)) a[k] = v;
+        if (Object.keys(a).length) data.adjust = a;
+      }
+      if (isObj(src.nodes)) {
+        const n: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(src.nodes)) {
+          if (v === null) n[k] = null;
+          else if (readDelta(v)) n[k] = readDelta(v);
+        }
+        if (Object.keys(n).length) data.nodes = n;
+      }
+      if (Object.keys(data).length) parts[part] = data;
+    }
+    if (Object.keys(parts).length) out.parts = parts;
+  }
+  if (isObj(raw.letters)) {
+    // A letter's own values in a master: offsets, hand edits and side offsets, read as a letter is.
+    const letters: Record<string, unknown> = {};
+    for (const [name, src] of Object.entries(raw.letters)) {
+      if (src === null) {
+        letters[name] = null;
+        continue;
+      }
+      if (!isObj(src)) continue;
+      const l: Record<string, unknown> = {};
+      for (const key of ['offsets', 'nodes', 'spacing'] as const) {
+        const bag = src[key];
+        if (bag === null) l[key] = null;
+        if (!isObj(bag)) continue;
+        const b: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(bag)) {
+          if (key === 'offsets' && num(v) && hasParam(k)) b[k] = v;
+          if (key === 'spacing' && num(v) && (k === 'left' || k === 'right')) b[k] = v;
+          if (key === 'nodes' && (v === null || readDelta(v))) b[k] = v === null ? null : readDelta(v);
+        }
+        if (Object.keys(b).length) l[key] = b;
+      }
+      if (Object.keys(l).length) letters[name] = l;
+    }
+    if (Object.keys(letters).length) out.letters = letters;
+  }
+  for (const key of ['sideClasses', 'kerning'] as const) {
+    const src = raw[key];
+    if (src === null) out[key] = null;
+    if (!isObj(src)) continue;
+    const bag: Record<string, unknown> = {};
+    const kn = key === 'kerning' ? kernNames() : null;
+    for (const [k, v] of Object.entries(src)) {
+      if (!num(v)) continue;
+      if (key === 'sideClasses' ? SHARED_CLASS_IDS.has(k) : validKernKey(k, kn!.glyphs, kn!.groups)) bag[k] = v;
+    }
+    if (Object.keys(bag).length) out[key] = bag;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 let known: { glyphs: Set<string>; groups: { first: Set<string>; second: Set<string> } } | null = null;
@@ -198,7 +315,7 @@ function kernNames() {
 }
 
 /** Top-level order of the project file. */
-const ORDER = ['version', 'brief', 'font', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses', 'kerning'];
+const ORDER = ['version', 'brief', 'font', 'opticalSize', 'metrics', 'weight', 'proportion', 'traits', 'traitRules', 'parts', 'letters', 'spacing', 'sideClasses', 'kerning', 'masters'];
 
 /** Keys sorted at every level below the top, so the same project always writes the same bytes. */
 function canonical(v: unknown): unknown {
@@ -280,6 +397,10 @@ export function countChanges(p: Project): number {
   for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length + (l.recipe ? 1 : 0);
   n += Object.keys(p.sideClasses ?? {}).length;
   n += Object.keys(p.kerning ?? {}).length;
+  // Phase 9: each master's stem, place and own values, the trait rules, the optical size.
+  const leaves = (v: unknown): number => (v && typeof v === 'object' ? Object.values(v).reduce((a: number, x) => a + leaves(x), 0) : 1);
+  for (const m of Object.values(p.masters ?? {})) n += (m?.stem !== undefined ? 1 : 0) + (m?.location !== undefined ? 1 : 0) + (m?.own ? leaves(m.own) : 0);
+  n += Object.keys(p.traitRules ?? {}).length + (p.opticalSize !== undefined ? 1 : 0);
   return n;
 }
 

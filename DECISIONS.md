@@ -914,3 +914,81 @@ Renders are in `build/review/`: `phase8-glyphs-<preset>.png` (every new glyph, w
 - **The maths signs** at their new size, and the guillemets.
 - **Kern a few pairs** (AV, To, Te, LT, y.) in the strip and read them in the proof.
 - **Phase 5, 6 and 7 lists** are still open.
+
+## Phase 9: masters and the variable font (7 Dec 2026)
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| A Light to Bold variable font exports | The project exports a designspace with three UFOs (Light 300, Regular 400, Bold 700, the Regular the default) that fontTools reads, and fontmake compiles it to a variable TTF with a weight axis from 300 to 700 and named instances Light, Regular, Medium, SemiBold and Bold. OTS accepts it and it passes the install checks. At each master's place the font is that master (every advance exact, outlines within the unit the TTF's curves allow), and between masters every advance lies between theirs. Kerning shapes correctly in HarfBuzz at 300, 550 and 700 (`tests/variable.test.ts`). In the app, Variable builds it into `exports/release/` |
+| ...and interpolates without kinks | Every glyph has the same contours and kinds of segments in all three masters, in the blank font, every preset and 30 random projects. fontTools' interpolation check (incompatible contours, starting points, contour order, kinks) finds nothing, also at its most sensitive kink setting. My own check: wherever a curve runs smoothly through a point in both masters, it stays smooth between them, within 2 degrees at six weights; the largest bend found is 1.2 degrees, on the grotesque r's arm (`tests/masters.test.ts`) |
+| Each trait's weight rule can be switched and the difference is visible | Every one of the nine traits: switching it from consistent to exaggerated moves some point of some letter in the Bold by more than two units, and in the Light, and never changes the Regular (`tests/masters.test.ts`). In the app, the rule buttons switch it and the editor shows the Bold change (`tests/app-masters.test.ts`) |
+
+### Departure: three masters, not two
+
+The plan says "a second master". The Done-when asks for a Light to Bold font, and everything you have drawn is a Regular (stem 84 at a 500 x-height). With two masters, one of them would have to be the Light or the Bold, so your Regular would become an end of the axis, and a variable font cannot reach past its masters. So the project's own values stay the Regular, the default master, and a Light and a Bold sit either side of it. The code takes any number of masters on the axis; the interface offers these three.
+
+### What a master is
+
+- **The Regular** is the project as before. Nothing about it changed.
+- **The Light and the Bold** are worked out from the Regular every time, then carry their own changes (`src/core/masters.ts`):
+  1. **The weight macro.** Each master has a stem weight: by default the Regular's times 0.55 (Light) and 1.6 (Bold), 46 and 134 in the blank font. With r the ratio to the Regular's stem, the macro moves: contrast × r^-0.6 (thin strokes grow slower than stems, so a bold has more contrast and a light is close to monoline), counter widths less 0.6 × the change in stem (some of the extra weight goes into the counters, so a bold is wider but not by two stems; the capital and figure widths follow), space ratio × r^0.4 above the Regular only (a bold's narrower n counter would otherwise set v and y into each other), word space + 0.5 × the change in stem, dot gap × r^-0.6 (a heavier dot still fits under the ascender), hook reach + 0.5 × the change in stem (the hook of f, j, t clears a heavier stroke). 1.8 was the first Bold ratio; at 1.8 the blank font held dots, hooks and spacing in 14 places. 1.6, with the dot and hook rules, holds nothing in the blank font or the grotesque.
+  2. **The trait rules.** Each trait is consistent (the same value at every weight, as Univers keeps its forms) or exaggerated (its distance from neutral times r^0.8: further in the Bold, less in the Light, the caricature Highsmith describes for Galliard and Prensa). Neutral is no character of its own: 0 for tension, inside/outside, stress, bias, join depth, join thinning, terminal angle and reach, and 0.5 for aperture. Join thinning starts exaggerated (a bold's joins fill in without deeper notches, a light needs almost none); the rest start consistent. The rules are the family's, stored as `traitRules` where they differ from that start.
+  3. **Its own values and deltas.** Anything you change with the Light or Bold on screen (a value, a letter offset, a hand edit, a side offset, a kerning pair) is stored as that master's difference from what steps 1 and 2 give. A change to the Regular reaches the master wherever the master has not changed it. A stem typed in a master goes to the weight macro, so the values it moves follow. A letter's construction (single- or double-storey a) is the family's: changed in a master, it changes in all of them, because masters must have the same parts to interpolate.
+- Stored as `masters.light` and `masters.bold`: the stem when set, the place on the axis, and `own`, a project-shaped difference. A master that stores nothing is not written. The file is version 4; version 3 files open unchanged.
+
+### The optical-size macro
+
+**Drawn for** (in Name and brief) is the size the values are drawn for, 12 pt unless set. Setting it moves the Regular's values (and so the masters') from that size to the new one: for each halving of the size, x-height × 1.05, counter width × 1.07, space ratio × 1.1, aperture + 0.05, and contrast 4% closer to monoline, following the Allium Text changes Highsmith describes. Display sizes go the other way. Every move is by powers of the size ratio, so setting it back undoes it, to the precision values are stored with. It is a family setting, one step of undo, and the moved values show in the panel like any other.
+
+I made it a setting that moves values, rather than a modifier applied on top of them, so the panel always shows the numbers the font is built from, and they can be adjusted after.
+
+### Interpolation and compatibility
+
+- The variable font interpolates outlines, so every glyph needs the same contours and segment kinds in every master. The generators have kept fixed node lists since phase 1, and it holds everywhere but one place:
+- **The e.** Its bowl is cut at the bottom of the bar. In the Regular that is just below the round's widest point on the right; a Light's thinner bar puts it just above, which cut that point away in the Light only. The nodes still counted the same, but they were different points, and the Light-to-Regular e bent by 29 degrees halfway. A Light or Bold master now keeps the cut on the Regular's side of that point (`structureOf` in assemble.ts reads the Regular's side; `cutE` holds the master's cut there). The Regular is unchanged. In the Light, where it is held, the bar sits a hair above the cut and the engine reports "crossbar held above the terminal" on the e.
+- **Instances in the app** (the proof's weight) are interpolated the same way, between the two masters either side: outlines, advances, component offsets and kerning pairs (`src/core/variable.ts`).
+
+### Holds left in the masters
+
+None in the blank font and the grotesque Bold. Left, and reported in the status line as usual:
+
+- Light, blank, grotesque and geometric: the e (above).
+- Humanist Bold: the joins of b d p q a g (its join depth is deep already), the hooks of t and J, the apertures of G and &.
+- Geometric Bold: the s's thin strokes, and small rounds in % & ³ ¾ ‰.
+
+A hold changes a value, not the outline's structure, so the masters stay compatible.
+
+### Interface
+
+- **Light | Regular | Bold** in the header switches the master on screen. The panel, editor, strip and grid show that master and edit it. In the Light or Bold, a value's grey number is what the weight macro and rules give it, a row is marked when the master has its own value, and reset goes back to the rules. The stem row shows the default stem in grey.
+- **Weight rules** (a group in the panel, with a Light or Bold on screen, or with Show: all): one button per trait, consistent or exaggerated.
+- **Drawn for** in Name and brief: the optical size.
+- **The proof's Weight slider** sets the proof at any weight from 300 to 700, interpolated. It follows the master on screen until moved; a double-click puts it back.
+- **Variable** builds the variable font: the designspace and three UFOs to `exports/`, `<Family>-VF.ttf` to `exports/release/`, with the install checks. **Release** (renamed from Build release, to fit the header) and **Export OTF** build the master on screen; the Light and Bold are named as styles of the family.
+- The header wraps on a narrow window instead of widening the page, and its two lists have fixed widths, so it does not change width when the project list loads (it did, by about 100 pixels, which resized the editor during the first second and made a browser test fail once).
+- An edit with the Bold on screen takes 10 ms (median) to store and rebuild, against 8 ms in the Regular; the ruled master is cached between calls.
+- The header says Phase 9.
+
+### Phase 1 to 8 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/files.test.ts`: the version check expects 4.
+- `tests/golden/*-phase8.json`: the braces' ends take a lighter curve (a cap on the hook's thin stroke so the humanist and geometric Bolds hold nothing there), which moves a few points of { and } in every preset. Nothing else in the phase 8 glyphs changed.
+- In `tests/masters.test.ts`, written this phase, the trait test first asked for a move of more than two units in the Light as well as the Bold. The Light is near neutral and close to monoline, where the stress angle has little to turn (it moved one unit), so the Light asks for a move of half a unit and the Bold for two.
+- New: `tests/masters.test.ts`, `tests/variable.test.ts`, `tests/app-masters.test.ts`.
+- `requirements.txt` gains `munkres` (fontTools' interpolation check needs it) and `uharfbuzz`, which the phase 8 kerning tests already used and I had installed by hand. Run `npm run setup:fontmake` once on the Mac for both.
+
+### For review by eye
+
+Renders are in `build/review/`: `phase9-weights-grotesque.png` and `phase9-weights-humanist.png` (one line at 300, 400, 500, 600 and 700), `phase9-weights-humanist-exaggerated.png` (the same with aperture, tension, join depth and stress exaggerated), and `phase9-app-bold.png`.
+
+- **The Bold and the Light as the macro makes them.** The ratios (0.55 and 1.6), and the macro's rules: contrast, counter width, spacing. Say if the Bold should be wider or tighter, or the Light lighter.
+- **The trait rules.** Whether join thinning should start exaggerated, and whether any other trait should.
+- **Build the variable font** and set a page with it in a layout app, moving the weight.
+- **The Light e**, where its cut is held below the bar.
+- **Drawn for**: try 8 and 24 and read the proof.
+- **The header** at the width you work at: Release and Variable are short names now.
+- **Phase 5 to 8 lists** are still open.

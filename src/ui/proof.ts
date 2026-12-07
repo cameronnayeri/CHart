@@ -12,6 +12,9 @@ import { buildOtf } from '../core/otf.ts';
 import { wordsFor } from '../core/words.ts';
 import { fontInfoOf } from '../core/naming.ts';
 import type { State } from './state.ts';
+import type { FontSource } from '../core/font.ts';
+import { MASTER_LABEL, locationOf } from '../core/masters.ts';
+import { interpolateSources, masterSources } from '../core/variable.ts';
 
 /** Waterfall sizes in points. The brief's size is added if it is not one of these. */
 const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36, 48, 72];
@@ -27,6 +30,8 @@ export interface ProofInfo {
   family: string;
   /** Time to compile and load the last build. */
   buildMs: number;
+  /** The weight the proof is set at (phase 9), or null when it follows the master on screen. */
+  weight: number | null;
 }
 
 export interface ProofElements {
@@ -35,6 +40,9 @@ export interface ProofElements {
   waterfall: HTMLElement;
   size: HTMLInputElement;
   leading: HTMLInputElement;
+  /** Phase 9: the weight slider and its label. */
+  weight: HTMLInputElement;
+  weightLabel: HTMLElement;
   toggle: HTMLButtonElement;
   status: HTMLElement;
 }
@@ -45,6 +53,8 @@ interface Settings {
   open: boolean;
   /** Text typed by hand. Null means the generated word list. */
   text: string | null;
+  /** Phase 9: a weight between the masters, or null to follow the master on screen. */
+  weight: number | null;
 }
 
 /**
@@ -106,7 +116,9 @@ export function proofText(letters: string[], count = 90): string {
 }
 
 export function createProof(els: ProofElements, getState: () => State, getEngine: () => Promise<BooleanEngine>, store: { get(k: string): string | null; set(k: string, v: string): void }) {
-  const info: ProofInfo = { forEdit: 0, appliedAt: 0, family: '', buildMs: 0 };
+  const info: ProofInfo = { forEdit: 0, appliedAt: 0, family: '', buildMs: 0, weight: null };
+  /** The masters as fonts, kept while the project is the same, so moving the weight only interpolates. */
+  let masters: { project: unknown; sources: ReturnType<typeof masterSources> } | null = null;
   let generation = 0;
   let current: FontFace | null = null;
   let building = false;
@@ -126,6 +138,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
       leading: typeof saved.leading === 'number' && saved.leading > 0 ? saved.leading : 1.35,
       open: saved.open !== false,
       text: typeof saved.text === 'string' ? saved.text : null,
+      weight: typeof saved.weight === 'number' && saved.weight >= 1 && saved.weight <= 1000 ? saved.weight : null,
     };
   };
   const settings = read();
@@ -134,6 +147,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
   const size = () => settings.size ?? getState().project.brief.size;
 
   const layout = () => {
+    showWeight();
     els.root.classList.toggle('collapsed', !settings.open);
     els.toggle.textContent = settings.open ? 'Hide' : 'Show';
     const pt = size();
@@ -179,7 +193,16 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
       const engine = await getEngine();
       // With the project, so the proof font has the kerning (phase 8).
       const st = getState();
-      const bytes = buildOtf(toFontSource(st.model, fontInfoOf(st.project), st.project), engine);
+      // The master on screen, or (phase 9) the font at the chosen weight, interpolated
+      // between the masters on either side as the variable font does it.
+      const weight = settings.weight;
+      let src: FontSource;
+      if (weight === null) src = toFontSource(st.model, fontInfoOf(st.project), st.shown ?? st.project);
+      else {
+        if (!masters || masters.project !== st.project) masters = { project: st.project, sources: masterSources(st.project) };
+        src = interpolateSources(masters.sources, weight);
+      }
+      const bytes = buildOtf(src, engine);
       const family = `Proof ${++generation}`;
       const face = new FontFace(family, bytes);
       await face.load();
@@ -190,6 +213,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
       info.family = family;
       info.forEdit = edit;
       info.buildMs = performance.now() - t0;
+      info.weight = weight;
       info.appliedAt = performance.now();
       els.status.textContent = `proof ${info.buildMs.toFixed(0)} ms`;
       els.status.classList.remove('error');
@@ -207,6 +231,29 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     if (building || timer !== undefined) return;
     timer = window.setTimeout(() => void build(), SETTLE_MS);
   };
+
+  // Phase 9: the weight slider. It follows the master on screen until moved; a
+  // double-click puts it back to following.
+  const showWeight = () => {
+    const st = getState();
+    const shownAt = locationOf(st.project, st.master);
+    if (document.activeElement !== els.weight) els.weight.value = String(settings.weight ?? shownAt);
+    els.weightLabel.textContent = settings.weight === null ? `${shownAt}, the ${MASTER_LABEL[st.master]}` : String(settings.weight);
+  };
+  els.weight.addEventListener('input', () => {
+    const v = Number(els.weight.value);
+    if (!Number.isFinite(v)) return;
+    settings.weight = v;
+    save();
+    showWeight();
+    schedule(performance.now());
+  });
+  els.weight.addEventListener('dblclick', () => {
+    settings.weight = null;
+    save();
+    showWeight();
+    schedule(performance.now());
+  });
 
   els.toggle.addEventListener('click', () => {
     settings.open = !settings.open;
