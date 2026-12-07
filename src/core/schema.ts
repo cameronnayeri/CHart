@@ -395,6 +395,11 @@ export const SCHEMA: ParamDef[] = [
     help: 'White beside capitals and figures relative to the lowercase, per unit of height. Capitals are usually spaced a little looser.',
     default: 1.15, soft: [0.8, 1.6], step: 0.01, defaultView: false,
   },
+  {
+    id: 'spacing.symbolRatio', group: 'Spacing', label: 'Punctuation spacing', unit: 'ratio',
+    help: 'White beside punctuation and symbols relative to the lowercase, per unit of their own height. Each is measured from the bottom of its ink to the top.',
+    default: 1, soft: [0.6, 1.6], step: 0.01, defaultView: false,
+  },
 ];
 
 const BY_ID = new Map(SCHEMA.map((d) => [d.id, d]));

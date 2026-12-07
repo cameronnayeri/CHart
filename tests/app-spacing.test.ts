@@ -127,7 +127,7 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
   it('shows the spacing parameters and the sides of the selected letter', async () => {
     expect(await page.locator('.row[data-id="spacing.spaceRatio"]').count()).toBe(1);
     expect(await page.locator('.siderow').count()).toBe(2);
-    expect(await page.locator('.group', { hasText: 'Sides of n' }).textContent()).toContain('Left: x-height stem (n m r i j p)'); // u left the class in phase 3
+    expect(await page.locator('.group', { hasText: 'Sides of n' }).textContent()).toContain('Left: x-height stem (n m r i j p ı)'); // u left the class in phase 3; the dotless i joined it in phase 8
     const lsb = (await app((a) => a.state.model.byName.n.lsb)) as number;
     expect(await page.inputValue('#s-left')).toBe(String(lsb));
     await page.click('[data-letter="o"]');

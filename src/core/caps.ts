@@ -49,6 +49,29 @@ export interface CapSize {
   hookDepth: number;
   /** Lowercase x-height, for parts whose lowercase size scales. */
   xHeight: number;
+  // Phase 8: the font's lines, for punctuation and marks.
+  /** x-height, cap height and figure height. */
+  X: number;
+  C: number;
+  F: number;
+  asc: number;
+  desc: number;
+  upm: number;
+  /** The i's dot: its size, and its gap above the x-height. */
+  dot: number;
+  dotGap: number;
+  /** Height of the middle of + = and the other maths signs. */
+  axis: number;
+}
+
+/** How `place` moves a group of parts: about the group's own middle, then by dx and dy. */
+export interface Placing {
+  turn?: 'cw' | 'ccw';
+  rotate?: boolean;
+  mirror?: boolean;
+  flip?: boolean;
+  dx?: number;
+  dy?: number;
 }
 
 export interface Kit {
@@ -87,6 +110,19 @@ export interface Kit {
   hook(key: string, o: { x: number; line: number; at: 'top' | 'bottom'; reach: number; depth: number; weight?: number }): { join: number };
   /** The s spine at this height. */
   spine(key: string, o: { x: number; height: number; counter: number }): Box;
+  // Phase 8.
+  /** The same kit with some sizes changed: smaller figures for a fraction, a lighter stroke for a mark. */
+  sized(o: Partial<CapSize>): Kit;
+  /** A dot (the i's) of this size, its middle at cx and its bottom at y. */
+  dot(key: string, cx: number, y: number, size?: number): Box;
+  /** Another drawn glyph as a component, moved by dx and dy. Returns its box and the boxes of its parts. */
+  comp(name: string, dx?: number, dy?: number): Box & { parts: Record<string, Box> };
+  /**
+   * The parts that fn places, turned, mirrored, flipped or moved together. fn may return
+   * 'mirror' or 'rotate180', as a recipe does; t may be worked out from the group's box
+   * before it moves. Returns the box after.
+   */
+  place(fn: () => void | 'mirror' | 'rotate180', t: Placing | ((b: Box) => Placing)): Box;
 }
 
 export type CapRecipe = (k: Kit) => void | 'mirror' | 'rotate180';

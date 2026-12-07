@@ -7,6 +7,7 @@ import type { Shape } from './geometry.ts';
 import type { BooleanEngine } from './boolean.ts';
 import { type FontSource, clipBounds, infoOfSource, postScriptName } from './font.ts';
 import { styleMapOf } from './naming.ts';
+import { addTable, kernGpos } from './gpos.ts';
 
 /** Round to whole font units, as both CFF and UFO output expect. */
 const r = (n: number) => Math.round(n);
@@ -24,9 +25,22 @@ export function shapeToPath(s: Shape): Path {
   return p;
 }
 
+/** The outline with every point at a whole unit, as a UFO stores it. */
+function wholeUnits(contours: Shape): Shape {
+  const q = (p: { x: number; y: number }) => ({ x: r(p.x), y: r(p.y) });
+  return contours.map((c) => ({
+    start: q(c.start),
+    segs: c.segs.map((g) => (g.kind === 'line' ? { kind: 'line' as const, to: q(g.to) } : { kind: 'cubic' as const, c1: q(g.c1), c2: q(g.c2), to: q(g.to) })),
+  }));
+}
+
 /**
  * Build the font. Overlapping parts are merged with the boolean engine first, so the
- * OTF has clean outlines like a release build would.
+ * OTF has clean outlines like a release build would. From phase 8 the points are rounded
+ * to whole units before the merge, as fontmake does (the UFO stores whole units and its
+ * overlaps are removed after): where strokes cross at a shallow angle (a comma's tail on
+ * its dot) the two orders put a corner a unit apart, which in a glyph that small is more
+ * than half a percent of its area.
  */
 export function buildOtf(src: FontSource, engine: BooleanEngine): ArrayBuffer {
   const glyphs = src.glyphs.map(
@@ -36,7 +50,7 @@ export function buildOtf(src: FontSource, engine: BooleanEngine): ArrayBuffer {
         unicodes: g.unicodes,
         unicode: g.unicodes[0],
         advanceWidth: g.advance,
-        path: shapeToPath(engine.union(g.contours)),
+        path: shapeToPath(engine.union(wholeUnits(g.contours))),
       }),
   );
   const info = infoOfSource(src);
@@ -79,7 +93,13 @@ export function buildOtf(src: FontSource, engine: BooleanEngine): ArrayBuffer {
   // opentype.js sets head.macStyle bold from the weight when it writes; it must agree
   // with the menu model instead (OS/2 keeps the real weight class).
   (font as unknown as { weightClass: number }).weightClass = menu.style === 'bold' ? 700 : 400;
-  return font.toArrayBuffer();
+  const buffer = font.toArrayBuffer();
+  // Phase 8: kerning, as a GPOS kern feature (gpos.ts). Glyph indices follow src.glyphs.
+  const pairs = src.kerning?.pairs ?? [];
+  if (!pairs.length) return buffer;
+  const index = new Map(src.glyphs.map((g, i) => [g.name, i]));
+  const indexed = pairs.filter(([a, b]) => index.has(a) && index.has(b)).map(([a, b, v]) => [index.get(a)!, index.get(b)!, v] as [number, number, number]);
+  return addTable(buffer, 'GPOS', kernGpos(indexed));
 }
 
 /** File name for an exported font, e.g. SansBuilderTest-Regular.otf */

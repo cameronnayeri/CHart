@@ -407,6 +407,13 @@ main {
   font-family: var(--mono);
 }
 
+.cell-group {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .cell canvas {
   display: block;
   width: 70px;

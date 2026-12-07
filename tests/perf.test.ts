@@ -31,7 +31,8 @@ describe('rebuild time', () => {
     const perLetter = ms / LETTERS.length;
     // From phase 7 the model also draws and spaces 26 capitals and 10 figures: the budget
     // is unchanged and now covers all of them.
-    console.log(`rebuild: ${ms.toFixed(3)} ms for ${GLYPHS.length} glyphs (${LETTERS.length} lowercase)`);
+    // From phase 8 the set has more glyphs, built when first asked for (see the last test).
+    console.log(`rebuild: ${ms.toFixed(3)} ms for the ${LETTERS.length + 36} letters and figures (${GLYPHS.length} glyphs in the set)`);
     expect(ms).toBeLessThan(BUDGET_MS);
     expect(perLetter * 26).toBeLessThan(BUDGET_MS);
   });
@@ -44,5 +45,18 @@ describe('rebuild time', () => {
     const ms = median(() => buildModel(next(), cache), 400);
     console.log(`rebuild with one part changed: ${ms.toFixed(3)} ms`);
     expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  // Phase 8: the rebuild above draws the lowercase, capitals and figures; the other glyphs
+  // are built when something asks for them (the grid cells on screen, the strip, the
+  // proof, an export). Asking for all of them, as an export or the proof does, stays
+  // within four frames, so the proof still follows an edit well inside 300 ms.
+  it('builds the whole character set, as an export does, within four frames', () => {
+    let stem = 60;
+    const next = () => setValue(defaultProject(), 'weight.stem', (stem = stem >= 140 ? 60 : stem + 1));
+    for (let i = 0; i < 40; i++) void buildModel(next()).glyphs;
+    const ms = median(() => void buildModel(next()).glyphs, 80);
+    console.log(`whole set: ${ms.toFixed(3)} ms for ${GLYPHS.length} glyphs`);
+    expect(ms).toBeLessThan(BUDGET_MS * 4);
   });
 });

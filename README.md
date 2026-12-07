@@ -25,11 +25,11 @@ Open http://127.0.0.1:5173.
 | --- | --- | --- |
 | Parameters | Name and brief (family, style, what the font is for, the size it is read at), Font, Traits, Caps (cap and figure height, cap weight, cap and figure widths, cap bar height, cap spacing; shown for a capital or a figure, or with Show: all), the parts of the selected letter, Spacing, the Letter group (the letter's construction, if it has a choice, and the offsets it carries), then its two sides. Each row has the value, what it inherits in grey, and a reset when the two differ | Type a number. Arrow keys step it, Shift steps by ten. Drag a name sideways to scrub. Hover a name for what it controls. Edit: all letters / Edit: m only sets whether typing changes the shared value or the selected letter's own |
 | Editor | The selected letter with metric lines, nodes and handles, and its sidebearings. Edited nodes are orange, nodes set by a cut are hollow, and a ring marks an edit made when the part was much larger or smaller. The status line names what is under the cursor and measures it | Drag a node or handle to edit the part, so every letter using it follows. Alt-drag to edit this letter only. Double-click a node to remove its edit (Alt: the letter's edit) |
-| Word strip | The text in the field, drawn from the current letters. Letters that do not exist yet keep their place | Type test words. Click a letter to select it. Hover the white beside a letter to see its side. Drag it to change the side class, Alt-drag to change this letter only, double-click to reset (Alt+double-click for the letter's own offset). Control fills the field with `nnxnn ooxoo` for the selected letter, `HHxHH OOxOO` for a capital and `00x00 11x11` for a figure |
+| Word strip | The text in the field, drawn from the current letters. Letters that do not exist yet keep their place | Type test words. Click a letter to select it. Hover the white beside a letter to see its side. Drag it to change the side class, Alt-drag to change this letter only, double-click to reset (Alt+double-click for the letter's own offset). Control fills the field with `nnxnn ooxoo` for the selected letter, `HHxHH OOxOO` for a capital and `00x00 11x11` for a figure. Kerning: hold Shift and the join between two letters shows its kerning. Shift-drag it to kern the pair's groups, Shift-Alt-drag to kern these two glyphs only, Shift-double-click to remove the pair (Alt: the exception) |
 | Rhythm strip | A slice at half the x-height (stems and gaps as bars), and the white between each pair of letters against the ideal line. Orange means a gap is off by more than the tolerance | Look. R hides it |
 | Word line | Real words made only of the letters that exist | Click a letter to select it |
-| Letters | Every letter that exists, in build order: a to z, then the capitals, then the figures. A dark border marks the letters the last edit changed, an orange name a letter that carries its own offsets | Click to select |
-| Proof | A paragraph and a waterfall from 8 to 72 pt, set in the live font, with capitalised words and numbers among the lowercase | Edit the text. Change the size (defaults to the brief's size) and the line spacing. Print a proof page. Hide or show it |
+| Letters | Every glyph, in build order: a to z, the capitals, the figures, then the marks, punctuation and symbols, then the accented letters. Cells out of sight are drawn when they scroll into view. A dark border marks the letters the last edit changed, an orange name a letter that carries its own offsets | Click to select |
+| Proof | A paragraph and a waterfall from 8 to 72 pt, set in the live font with its kerning: sentences with punctuation, numbers and accented words | Edit the text. Change the size (defaults to the brief's size) and the line spacing. Print a proof page. Hide or show it |
 
 | Control | Does |
 | --- | --- |
@@ -61,6 +61,10 @@ Each side's sidebearing is placed where the white beside the letter (within the 
 
 Sides built from the same part share one value (side classes, PLAN.md, "Linked sides"). The n's left side is shared with m r i j p, its right side with m h, the h's left with b k l, the i's right with l d q u, the o's left with c e, the d's left with q and the b's right with p. For capitals, the H's left side is shared with B D E F I K L M N P R, its right with I M N, and the O's left with Q.
 
+Punctuation and symbols are each spaced in their own height, from the bottom of their ink to the top, with the lowercase's white per unit of height times Punctuation spacing (1), more for small marks such as the period and comma, and never less than half a stem a side. Dashes have fixed widths (the en dash half an em, the em dash an em). Accented letters keep their base letter's spacing.
+
+Kerning pairs are stored by group: the side classes above, or a letter with its accented forms where its side has no class. A pair of two glyphs is an exception and wins over the groups. The UFO gets groups and kerning, from which fontmake writes the kern feature; the live font and the proof get the same pairs.
+
 Capitals are spaced in a zone from the baseline to the cap height, figures to the figure height. Their target keeps the lowercase's white per unit of height, times Cap spacing (1.15), so capitals sit a little looser. Other sides are measured on their own letter, and so is any letter that carries its own shape (letter offsets, hand edits on the letter, or another construction). Each side can carry a class offset and a letter offset on top of the automatic value. The Sides rows in the panel show the class value, with the automatic value in grey.
 
 ### Files
@@ -69,7 +73,7 @@ Each font is a folder in `projects/` (not tracked by git: they are your files):
 
 | File | Holds |
 | --- | --- |
-| `project.json` | Everything about the font that differs from the defaults: names, brief, values, offsets, hand edits, constructions, spacing offsets. Saved a moment after each change, written whole so a crash cannot leave half a file |
+| `project.json` | Everything about the font that differs from the defaults: names, brief, values, offsets, hand edits, constructions, spacing offsets, kerning. Saved a moment after each change, written whole so a crash cannot leave half a file |
 | `history.json` | The undo history |
 | `snapshots/` | Snapshots for the A/B flip |
 | `exports/` | Exported OTF, the UFO, and `release/` with fontmake's OTF and TTF |
@@ -82,7 +86,7 @@ When a value asks for a shape that cannot be drawn (a join above the top of the 
 
 ```sh
 npm test               # everything, about ten minutes with fontmake and Playwright
-UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts tests/caps.test.ts   # rewrite the stored outlines after an intended change
+UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts tests/caps.test.ts tests/charset.test.ts   # rewrite the stored outlines after an intended change
 npm run typecheck
 npm run spike:boolean  # reruns the boolean comparison and rewrites spikes/boolean/RESULTS.md
 ```
@@ -100,6 +104,11 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `src/core/parts/` | One generator per part (stem, arch, round, crossbar, bowl, hook, diagonal, dot, spine), each with a fixed list of named nodes, and `clip.ts`, which cuts the round for c and e and the arch for r |
 | `src/core/recipes.ts` | Which parts make each lowercase letter, in build order, as data. Alternates. Overlay groups |
 | `src/core/caps.ts` | The capitals and figures: a recipe per glyph, as a short function over a kit of placing calls that `assemble.ts` provides, their build order, glyph names and overlay groups |
+| `src/core/symbols.ts` | Punctuation, symbols, marks and the extra letters (æ ø ß and others): a recipe per glyph over the capitals' kit (phase 8) |
+| `src/core/charset.ts` | The character set (Basic Latin and Windows Western) and production glyph names |
+| `src/core/accents.ts` | The marks, and which base and marks make each accented letter |
+| `src/core/kerning.ts` | Kerning groups from the side classes, pair lookup, storage, and the UFO groups and kerning |
+| `src/core/gpos.ts` | The GPOS kern table for the live font, and adding a table to a compiled font |
 | `src/core/naming.ts` | Font names: defaults, PostScript name, the four-style menu model, problems an installer would have |
 | `src/core/migrate.ts` | Reads a project file of any version: one migration per version step |
 | `src/core/presets.ts` | The grotesque, humanist and geometric presets, and the starting offsets they write |
@@ -112,5 +121,5 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `server/` | Local file server and the fontmake runner |
 | `scripts/` | fontmake setup, and `check_font.py` (fontTools and OTS checks on compiled fonts, with the install checks) |
 | `spikes/boolean/` | Comparison of PathKit, CanvasKit and paper.js, with results |
-| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters) |
+| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters). Phase 8: `charset.test.ts` (with golden glyphs in `tests/golden/*-phase8.json`), `kerning.test.ts`, `app-kerning.test.ts` |
 | `projects/` | Project folders, one per font. Not tracked by git |

@@ -41,7 +41,8 @@ describe('the capitals and figures', () => {
     expect(m.letters.map((l) => l.name)).toEqual([...LETTERS]);
     expect(m.caps.map((l) => l.name)).toEqual([...CAPS]);
     expect(m.figures.map((l) => l.name)).toEqual([...FIGURES]);
-    expect(m.glyphs.map((l) => l.name)).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
+    // Phase 8 adds punctuation, symbols, marks and accented letters after these.
+    expect(m.glyphs.slice(0, 62).map((l) => l.name)).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
   });
 
   it.each(CASES)('exist and are sound in %s, with nothing held', (_, p) => {

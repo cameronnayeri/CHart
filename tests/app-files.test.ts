@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { createApi } from '../server/api.ts';
 import { defaultProject, serializeProject } from '../src/core/project.ts';
+import { PROJECT_VERSION } from '../src/core/migrate.ts';
 import { presetProject } from '../src/core/presets.ts';
 import { setValue } from '../src/core/resolve.ts';
 import { repoRoot, tryPlaywright } from './helpers.ts';
@@ -44,7 +45,7 @@ describe.skipIf(!pw)('files and proofs in a browser', () => {
   beforeAll(async () => {
     // A version 1 file, as phases 1 to 5 wrote it, in the folder that opens first.
     mkdirSync(join(root, 'untitled'), { recursive: true });
-    writeFileSync(join(root, 'untitled', 'project.json'), serializeProject(setValue(defaultProject(), 'weight.stem', 96)).replace('"version": 2', '"version": 1'));
+    writeFileSync(join(root, 'untitled', 'project.json'), serializeProject(setValue(defaultProject(), 'weight.stem', 96)).replace(`"version": ${PROJECT_VERSION}`, '"version": 1'));
     server = await createServer({
       configFile: false, root: repoRoot, logLevel: 'silent', server: { host: '127.0.0.1', port: 0 },
       plugins: [{ name: 'local-file-server', configureServer: (s) => void s.middlewares.use(createApi({ projectDir: join(root, 'untitled'), projectsRoot: root, repoRoot })) }],
@@ -64,13 +65,14 @@ describe.skipIf(!pw)('files and proofs in a browser', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('opens a version 1 file, keeps a copy of it, and saves it as version 2', async () => {
+  // Phase 8 moved the file to version 3: the file is saved at the current version.
+  it('opens a version 1 file, keeps a copy of it, and saves it as the current version', async () => {
     expect(await app((a) => a.state.project.weight.stem)).toBe(96);
-    expect(await app((a) => a.state.project.version)).toBe(2);
+    expect(await app((a) => a.state.project.version)).toBe(PROJECT_VERSION);
     // The first save after a migration keeps the old file beside the new one.
     await app((a) => a.commit(a.setValue(a.state.project, 'weight.stem', 97)));
     await saved();
-    expect(JSON.parse(file('untitled')).version).toBe(2);
+    expect(JSON.parse(file('untitled')).version).toBe(PROJECT_VERSION);
     expect(JSON.parse(file('untitled', 'project.v1.json')).version).toBe(1);
   });
 
@@ -148,7 +150,7 @@ describe.skipIf(!pw)('files and proofs in a browser', () => {
 
   it('opens a file from a newer version read-only, and says so', async () => {
     mkdirSync(join(root, 'From the future'));
-    const text = serializeProject(setValue(defaultProject(), 'weight.stem', 88)).replace('"version": 2', '"version": 9');
+    const text = serializeProject(setValue(defaultProject(), 'weight.stem', 88)).replace(`"version": ${PROJECT_VERSION}`, '"version": 9');
     writeFileSync(join(root, 'From the future', 'project.json'), text);
     await open(); // the menu lists folders when the page loads
     await page.selectOption('#project', 'From the future');

@@ -53,8 +53,10 @@ describe.skipIf(!pw)('letters, offsets and marks in a browser', () => {
 
   it('shows every letter of the phase in the grid, in build order', async () => {
     const order = await page.locator('.cell').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.letter));
-    // From phase 7 the capitals and figures follow the lowercase.
-    expect(order).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
+    // From phase 7 the capitals and figures follow the lowercase; from phase 8 the marks,
+    // punctuation and symbols, then the accented letters, follow them.
+    expect(order).toEqual([...GLYPHS]);
+    expect(order.slice(0, 62)).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
   });
 
   it('opens every letter in the editor', async () => {

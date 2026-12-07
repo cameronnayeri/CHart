@@ -62,7 +62,8 @@ describe.skipIf(!pw)('presets and alternates in a browser', () => {
   it('shows a to z in the letter grid', async () => {
     const letters = await page.locator('.cell').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.letter));
     // From phase 7 the capitals and figures are in the grid as well.
-    expect([...letters].sort().join('')).toBe('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz');
+    // Phase 8 adds punctuation, symbols and accented letters; the letters and figures are these.
+    expect(letters.filter((l: string) => /^[A-Za-z0-9]$/.test(l)).sort().join('')).toBe('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz');
   });
 
   it('starts a new font from each preset as one step of undo, and saves it', async () => {

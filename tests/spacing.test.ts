@@ -112,11 +112,12 @@ describe('side classes', () => {
   it('follow the plan: sides built from the same part share one class', () => {
     // Phase 3: u left the x-height stem class. It is the n turned over, so its left side is
     // the n's landing curve and holds more white than a stem (DECISIONS.md, phase 3).
-    expect(sideClassOf('n', 'left').members).toEqual(['n', 'm', 'r', 'i', 'j', 'p']);
+    // Phase 8 adds the dotless i, which is the i's stem without its dot.
+    expect(sideClassOf('n', 'left').members).toEqual(['n', 'm', 'r', 'i', 'j', 'p', 'ı']);
     expect(sideClassOf('u', 'left').members).toEqual(['u']);
     expect(sideClassOf('h', 'left').members).toEqual(['h', 'b', 'k', 'l']);
     expect(sideClassOf('n', 'right').members).toEqual(['n', 'm', 'h']);
-    expect(sideClassOf('u', 'right').members).toEqual(['i', 'l', 'd', 'q', 'u']);
+    expect(sideClassOf('u', 'right').members).toEqual(['i', 'l', 'd', 'q', 'u', 'ı']);
     // Phase 5: the bowls of b d p q are built from arches, not from the o, so they share
     // among themselves (DECISIONS.md, phase 5).
     expect(sideClassOf('o', 'left').members).toEqual(['o', 'c', 'e']);

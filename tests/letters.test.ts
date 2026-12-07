@@ -74,6 +74,8 @@ const EFFECT: Record<string, ('n' | 'o' | 'metrics')[]> = {
   'weight.capRatio': [],
   'proportion.capWidth': [], 'proportion.figureWidth': [], 'proportion.capBar': [],
   'spacing.capRatio': [],
+  // Phase 8: spaces punctuation and symbols only.
+  'spacing.symbolRatio': [],
 };
 
 describe('n and o from parameters', () => {
@@ -186,7 +188,8 @@ describe('export of the generated letters', () => {
     const src = toFontSource(base);
     // Every letter of the phase, n and o first; from phase 7 the capitals and the figures
     // follow, the figures under their production names (zero to nine).
-    expect(src.glyphs.map((g) => g.name)).toEqual(['.notdef', 'space', ...LETTERS, ...CAPS, ...FIGURES.map(glyphName)]);
+    // Phase 8 adds punctuation, symbols, marks and accented letters after them.
+    expect(src.glyphs.slice(0, 64).map((g) => g.name)).toEqual(['.notdef', 'space', ...LETTERS, ...CAPS, ...FIGURES.map(glyphName)]);
     const font = parse(buildOtf(src, await nodeEngine()));
     const n = font.charToGlyph('n'), o = font.charToGlyph('o');
     expect(n.advanceWidth).toBe(Math.round(base.byName.n.advance));

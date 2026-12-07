@@ -49,6 +49,12 @@ const MIGRATIONS: Record<number, (raw: Raw) => string[]> = {
     if (scaleHook(raw, 'reach', 0.5 / 0.6)) notes.push('hook reach scaled to the phase 5 hook');
     return notes;
   },
+  /**
+   * 2 to 3 (phase 8). Kerning is new and optional, so nothing in a version 2 file changes.
+   * (The terminal angle's default became aperture × 90 in the review after phase 7. A
+   * file without a stored terminal angle takes the new default, as it has since then.)
+   */
+  2: () => [],
 };
 
 export interface ReadResult {

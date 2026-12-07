@@ -48,7 +48,8 @@ describe.skipIf(!pw)('capitals and figures in a browser', () => {
 
   it('shows the lowercase, then the capitals, then the figures in the grid', async () => {
     const order = await page.locator('.cell').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.letter));
-    expect(order).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
+    // Phase 8 adds its glyphs after these.
+    expect(order.slice(0, 62)).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
   });
 
   it('shows the Caps group for a capital or a figure, and not for a lowercase letter', async () => {

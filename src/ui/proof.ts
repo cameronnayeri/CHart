@@ -48,11 +48,21 @@ interface Settings {
 }
 
 /**
+ * Words with accents, from the languages the Western set covers, mostly ones English
+ * borrowed. The proof sets one now and then when every letter of it exists (phase 8).
+ */
+const ACCENTED_WORDS = [
+  'café', 'naïve', 'façade', 'déjà', 'über', 'señor', 'crème', 'brûlée', 'Zürich', 'São', 'Ångström', 'smörgåsbord',
+  'piñata', 'fiancée', 'rôle', 'coöperate', 'Øresund', 'Ærø', 'œuvre', 'Straße', 'jalapeño', 'Málaga', 'Île', 'Ça',
+];
+
+/**
  * A paragraph of words from the built-in list, in a fixed shuffled order. From phase 7,
  * when the capitals and figures exist, every few words starts with a capital, as a
  * sentence or a name would, and now and then a number stands among the words: the proof
- * shows capitals and figures beside the lowercase. Only glyphs that exist are used (there
- * is no punctuation yet).
+ * shows capitals and figures beside the lowercase. From phase 8, when the punctuation
+ * exists, the words run in sentences, with commas, a question now and then, a quoted
+ * word and a dash, and every few words one with accents. Only glyphs that exist are used.
  */
 export function proofText(letters: string[], count = 90): string {
   const have = new Set(letters);
@@ -62,16 +72,35 @@ export function proofText(letters: string[], count = 90): string {
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
   const figures = '0123456789'.split('').every((d) => have.has(d));
+  const all = (w: string) => [...w].every((c) => have.has(c));
+  const punctuation = all('.,?“”—');
+  const accented = ACCENTED_WORDS.filter(all);
+  // Sentences start with a capital once punctuation exists; before, every ninth word does.
+  let start = true;
   for (let i = 0; i < count; i++) {
+    let word: string;
     if (figures && i % 13 === 7) {
       // A year, a count or a page number.
       const n = next();
-      out.push(String(i % 2 ? 1900 + (n % 130) : 2 + (n % 98)));
-      continue;
+      word = String(i % 2 ? 1900 + (n % 130) : 2 + (n % 98));
+    } else if (accented.length && i % 11 === 5) {
+      word = accented[next() % accented.length];
+    } else {
+      word = list[next() % list.length];
     }
-    const word = list[next() % list.length];
     const cap = word[0].toUpperCase() + word.slice(1);
-    out.push(i % 9 === 0 && have.has(cap[0]) ? cap : word);
+    if (punctuation ? start : i % 9 === 0) word = all(cap) ? cap : word;
+    start = false;
+    if (punctuation) {
+      if (i % 17 === 12) word = `“${word}”`;
+      const end = i % 9 === 8 || i === count - 1;
+      if (end) {
+        word += i % 27 === 17 ? '?' : '.';
+        start = true;
+      } else if (i % 9 === 3) word += ',';
+      else if (i % 23 === 14) word += ' —';
+    }
+    out.push(word);
   }
   return out.join(' ');
 }
@@ -113,7 +142,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     if (document.activeElement !== els.size) els.size.value = String(pt);
     if (document.activeElement !== els.leading) els.leading.value = settings.leading.toFixed(2);
     // Text: the hand-typed text, or words made of the letters that exist.
-    const letters = getState().model.glyphs.map((l) => l.name);
+    const letters = [...getState().model.names];
     const key = letters.join('');
     if (settings.text === null && (key !== lettersKey || !els.text.value)) els.text.value = proofText(letters);
     lettersKey = key;
@@ -148,7 +177,9 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     const t0 = performance.now();
     try {
       const engine = await getEngine();
-      const bytes = buildOtf(toFontSource(getState().model), engine);
+      // With the project, so the proof font has the kerning (phase 8).
+      const st = getState();
+      const bytes = buildOtf(toFontSource(st.model, fontInfoOf(st.project), st.project), engine);
       const family = `Proof ${++generation}`;
       const face = new FontFace(family, bytes);
       await face.load();
@@ -210,7 +241,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     const name = fontInfoOf(st.project);
     const family = els.text.style.fontFamily;
     const letters = st.model.letters.map((l) => l.name).sort();
-    const text = els.text.value.trim() || proofText(st.model.glyphs.map((l) => l.name));
+    const text = els.text.value.trim() || proofText([...st.model.names]);
     const brief = st.project.brief;
     sheet.textContent = '';
     const add = (tag: string, cls: string, content: string, pt?: number) => {
@@ -233,6 +264,13 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     if (st.model.figures.length) add('div', 'print-text print-alphabet print-figures', st.model.figures.map((l) => l.name).sort().join(''), 32);
     add('div', 'print-text print-words', 'hamburgefonstiv nnoonoon', 28);
     if (st.model.caps.length) add('div', 'print-text print-words', 'HAMBURGEFONSTIV HHOOHOOH Hamburg 1904', 24);
+    // Phase 8: the punctuation and symbols, and the accented letters.
+    const names = new Set(st.model.names);
+    const symbols = [...'.,:;…!?¡¿\'"‘’“”‚„«»‹›()[]{}/\\|¦-–—_*†‡§¶@&#%‰+−±×÷=<>~^°©®™$€£¥¢ƒ¤'].filter((c) => names.has(c)).join('');
+    if (symbols) add('div', 'print-text print-symbols', symbols, 24);
+    const accents = st.model.names.filter((n) => [...n].length === 1 && n.normalize('NFD').length > 1).join('');
+    if (accents) add('div', 'print-text print-accents', accents, 24);
+    if (names.has('é')) add('div', 'print-text print-words', '«Ça, où?» Größe, Øresund, café — “Æsop’s œuvre”', 24);
     add('div', 'print-label', `${brief.size} pt, line spacing ${settings.leading.toFixed(2)}`);
     add('p', 'print-text print-body', text, brief.size);
     // Three smaller and larger sizes beside the brief's, a few lines each, so the page is one page.

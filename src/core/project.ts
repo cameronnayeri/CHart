@@ -6,14 +6,17 @@ import { type PartType, FONT_SECTIONS, PART_TYPES, SCHEMA, hasParam, paramDef, s
 import { type Side, SIDE_CLASSES, sideClassOf } from './spacing.ts';
 import { ALTERNATES } from './recipes.ts';
 import { type FontInfo, type FontInfoKey, FONT_INFO_DEFAULTS, FONT_INFO_KEYS, MAX_NAME } from './naming.ts';
+import { GLYPHS, groupOf } from './assemble.ts';
+import { kernGroupOf, validKernKey } from './kerning.ts';
 
 const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
 /**
  * Version of the file format. Every change ships with a migration in migrate.ts.
  * 1: phases 1 to 5. 2: phase 6 (font names; the hook measured as in phase 5).
+ * 3: phase 8 (kerning).
  */
-export const PROJECT_VERSION = 2;
+export const PROJECT_VERSION = 3;
 
 /**
  * A hand edit: how far a node (or a handle, `outer.apex.out`) moved from where the
@@ -64,6 +67,8 @@ export interface Project {
   spacing: Record<string, number>;
   /** Offsets on shared side classes (spacing.ts), keyed by class id. Absent when empty. */
   sideClasses?: Record<string, number>;
+  /** Kerning pairs (phase 8, kerning.ts), keyed `first|second`, each a group (`@id`) or a glyph. Absent when empty. */
+  kerning?: Record<string, number>;
 }
 
 export function defaultProject(): Project {
@@ -170,11 +175,30 @@ export function sanitizeProject(raw: unknown): Project {
     for (const [id, value] of Object.entries(raw.sideClasses)) if (isNum(value) && value !== 0 && SHARED_CLASS_IDS.has(id)) classes[id] = value;
     if (Object.keys(classes).length) p.sideClasses = classes;
   }
+  if (isObj(raw.kerning)) {
+    const known = kernNames();
+    const kerning: Record<string, number> = {};
+    for (const [key, value] of Object.entries(raw.kerning)) if (isNum(value) && value !== 0 && validKernKey(key, known.glyphs, known.groups)) kerning[key] = Math.round(value);
+    if (Object.keys(kerning).length) p.kerning = kerning;
+  }
   return p;
 }
 
+let known: { glyphs: Set<string>; groups: { first: Set<string>; second: Set<string> } } | null = null;
+/** The glyphs and kerning groups a stored pair may name. */
+function kernNames() {
+  if (known) return known;
+  const glyphs = new Set(GLYPHS.filter((g) => groupOf(g) !== 'mark'));
+  const first = new Set<string>(), second = new Set<string>();
+  for (const g of glyphs) {
+    first.add(kernGroupOf(null, g, 'right'));
+    second.add(kernGroupOf(null, g, 'left'));
+  }
+  return (known = { glyphs, groups: { first, second } });
+}
+
 /** Top-level order of the project file. */
-const ORDER = ['version', 'brief', 'font', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses'];
+const ORDER = ['version', 'brief', 'font', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses', 'kerning'];
 
 /** Keys sorted at every level below the top, so the same project always writes the same bytes. */
 function canonical(v: unknown): unknown {
@@ -255,6 +279,7 @@ export function countChanges(p: Project): number {
   for (const part of Object.values(p.parts)) n += Object.keys(part?.nodes ?? {}).length;
   for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length + (l.recipe ? 1 : 0);
   n += Object.keys(p.sideClasses ?? {}).length;
+  n += Object.keys(p.kerning ?? {}).length;
   return n;
 }
 

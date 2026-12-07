@@ -54,9 +54,9 @@ export interface SideClass {
 export const SIDE_CLASSES: SideClass[] = [
   // The plan lists u here too. The u is built as the n turned over, so its left side is
   // the n's landing curve, not a straight stem: it is measured on its own (see DECISIONS.md).
-  { id: 'xstem-left', side: 'left', label: 'x-height stem', members: ['n', 'm', 'r', 'i', 'j', 'p'] },
+  { id: 'xstem-left', side: 'left', label: 'x-height stem', members: ['n', 'm', 'r', 'i', 'j', 'p', 'ı'] },
   { id: 'ascstem-left', side: 'left', label: 'ascender stem', members: ['h', 'b', 'k', 'l'] },
-  { id: 'stem-right', side: 'right', label: 'stem', members: ['i', 'l', 'd', 'q', 'u'] },
+  { id: 'stem-right', side: 'right', label: 'stem', members: ['i', 'l', 'd', 'q', 'u', 'ı'] },
   { id: 'arch-right', side: 'right', label: 'arch landing', members: ['n', 'm', 'h'] },
   // The plan shares the o's sides with the bowls of b d p q. The bowl is built from two
   // arches, not from the o (phase 5), and holds about 2 units more white, so the bowls
@@ -84,29 +84,26 @@ export function sideClassOf(letter: string, side: Side): SideClass {
 // ---------- scanning ----------
 
 /**
- * Where each row crosses into and out of ink, under the nonzero rule.
- * Returns, per row, the ink runs as a flat list [in, out, in, out, ...] in x order.
- * A row exactly on a horizontal edge counts the ink above it.
+ * Every crossing of the outline with each row, sorted by x within the row: crossing
+ * k0..k1 of row k is xs[count[k]] .. xs[count[k + 1] - 1], with the direction of the
+ * edge in dirs. Shared by scanRows and scanMargins.
  */
-export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
+function crossings(shape: Shape, ys: number[], steps: number): { count: Int32Array; xs: Float64Array; dirs: Int8Array } {
   const n = ys.length;
-  if (!n) return [];
   const y0 = ys[0];
   const dy = n > 1 ? (ys[n - 1] - y0) / (n - 1) : 1;
-  const uniform = ys.every((y, i) => Math.abs(y - (y0 + i * dy)) < 1e-9);
+  const uniform = ys.every((y, i) => Math.abs(y - (y0 + i * dy)) < 1e-9) && dy > 0;
   const polys = shape.map((c) => flatten(c, steps));
   // Two passes over the edges, without an object per crossing: count the crossings on
   // each row, then fill flat arrays. A rebuild scans every letter, so this is hot.
-  const range = (lo: number, hi: number): [number, number] => (uniform && dy > 0
-    ? [Math.max(0, Math.ceil((lo - y0) / dy - 1e-9)), Math.min(n - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1)]
-    : [0, n - 1]);
   const count = new Int32Array(n + 1);
   for (const poly of polys) {
     for (let i = 0; i < poly.length - 1; i++) {
       const a = poly[i], b = poly[i + 1];
       if (a.y === b.y) continue;
-      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
-      const [k0, k1] = range(lo, hi);
+      const lo = a.y < b.y ? a.y : b.y, hi = a.y < b.y ? b.y : a.y;
+      const k0 = uniform ? Math.max(0, Math.ceil((lo - y0) / dy - 1e-9)) : 0;
+      const k1 = uniform ? Math.min(n - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1) : n - 1;
       for (let k = k0; k <= k1; k++) if (ys[k] >= lo && ys[k] < hi) count[k + 1]++;
     }
   }
@@ -117,9 +114,10 @@ export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
     for (let i = 0; i < poly.length - 1; i++) {
       const a = poly[i], b = poly[i + 1];
       if (a.y === b.y) continue;
-      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+      const lo = a.y < b.y ? a.y : b.y, hi = a.y < b.y ? b.y : a.y;
       const dir = b.y > a.y ? 1 : -1;
-      const [k0, k1] = range(lo, hi);
+      const k0 = uniform ? Math.max(0, Math.ceil((lo - y0) / dy - 1e-9)) : 0;
+      const k1 = uniform ? Math.min(n - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1) : n - 1;
       for (let k = k0; k <= k1; k++) {
         const y = ys[k];
         if (y < lo || y >= hi) continue;
@@ -129,7 +127,6 @@ export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
       }
     }
   }
-  const out: number[][] = new Array(n);
   for (let k = 0; k < n; k++) {
     const s0 = count[k], s1 = count[k + 1];
     // Insertion sort by x: a row crosses a letter a handful of times.
@@ -144,9 +141,24 @@ export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
       xs[j + 1] = x;
       dirs[j + 1] = d;
     }
+  }
+  return { count, xs, dirs };
+}
+
+/**
+ * Where each row crosses into and out of ink, under the nonzero rule.
+ * Returns, per row, the ink runs as a flat list [in, out, in, out, ...] in x order.
+ * A row exactly on a horizontal edge counts the ink above it.
+ */
+export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
+  const n = ys.length;
+  if (!n) return [];
+  const { count, xs, dirs } = crossings(shape, ys, steps);
+  const out: number[][] = new Array(n);
+  for (let k = 0; k < n; k++) {
     const runs: number[] = [];
     let w = 0;
-    for (let i = s0; i < s1; i++) {
+    for (let i = count[k]; i < count[k + 1]; i++) {
       const before = w;
       w += dirs[i];
       if ((before === 0) !== (w === 0)) runs.push(xs[i]);
@@ -154,6 +166,32 @@ export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
     out[k] = runs;
   }
   return out;
+}
+
+/**
+ * The first ink met from each side on each row (NaN where the row misses the letter):
+ * the first and last entries of scanRows' runs, without a list per row. Phase 8 measures
+ * over two hundred glyphs in a rebuild, and only these two numbers are needed.
+ */
+export function scanMargins(shape: Shape, ys: number[], steps = 24): { left: number[]; right: number[] } {
+  const n = ys.length;
+  const left: number[] = new Array(n), right: number[] = new Array(n);
+  if (!n) return { left, right };
+  const { count, xs, dirs } = crossings(shape, ys, steps);
+  for (let k = 0; k < n; k++) {
+    let w = 0, first = NaN, last = NaN;
+    for (let i = count[k]; i < count[k + 1]; i++) {
+      const before = w;
+      w += dirs[i];
+      if ((before === 0) !== (w === 0)) {
+        if (Number.isNaN(first)) first = xs[i];
+        last = xs[i];
+      }
+    }
+    left[k] = first;
+    right[k] = last;
+  }
+  return { left, right };
 }
 
 /**
@@ -196,13 +234,16 @@ export interface Zone {
 
 /** Measure one side from rows already scanned (see scanRows). */
 export function measureFromRows(runs: number[][], ys: number[], side: Side, depth: number, exact?: number): SideMeasure {
-  const n = runs.length;
-  const margins: number[] = new Array(n);
+  const margins = runs.map((r) => (r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN));
+  return measureFromMargins(margins, ys, side, depth, exact);
+}
+
+/** Measure one side from its margins, the first ink met on each row (see scanMargins). */
+export function measureFromMargins(margins: number[], ys: number[], side: Side, depth: number, exact?: number): SideMeasure {
+  const n = margins.length;
   let rowExtreme = side === 'left' ? Infinity : -Infinity;
   for (let k = 0; k < n; k++) {
-    const r = runs[k];
-    const x = r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN;
-    margins[k] = x;
+    const x = margins[k];
     if (side === 'left' ? x < rowExtreme : x > rowExtreme) rowExtreme = x;
   }
   if (!Number.isFinite(rowExtreme)) return { side, ys, margins, extreme: 0, limit: 0, area: 0 };

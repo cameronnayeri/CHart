@@ -17,6 +17,7 @@ import { fontInfoOf, namingProblems } from '../core/naming.ts';
 import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo, serializeHistory, undo } from '../core/history.ts';
 import type { PartType } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
+import { storeKern } from '../core/kerning.ts';
 import type { Side } from '../core/spacing.ts';
 import { controlString } from '../core/words.ts';
 import { resetValue, setLetterValue, setValue } from '../core/resolve.ts';
@@ -78,12 +79,15 @@ let messageIsError = false;
 
 function showStatus() {
   statusRight.textContent = '';
-  const limit = state.model.limits[0];
+  // The holds of the glyphs built so far: the lowercase, capitals and figures, and the
+  // other glyphs on screen (phase 8 builds those when they are first drawn).
+  const limits = state.model.limitsSoFar;
+  const limit = limits[0];
   if (limit) {
     const span = document.createElement('span');
     span.className = 'limit';
-    span.textContent = state.model.limits.length > 1 ? `${limit} (+${state.model.limits.length - 1})` : limit;
-    span.title = state.model.limits.join('\n');
+    span.textContent = limits.length > 1 ? `${limit} (+${limits.length - 1})` : limit;
+    span.title = limits.join('\n');
     statusRight.append(span, '  ·  ');
   }
   statusRight.append(message ? `${message}  ·  ${timing}` : timing);
@@ -143,6 +147,7 @@ const strip = createStrip($<HTMLCanvasElement>('strip-canvas'), $<HTMLInputEleme
   select,
   text: setStripText,
   side: (scope, letter, side, offset) => update(storeSideOffset(state.project, scope, letter, side, offset)),
+  kern: (key, value) => update(storeKern(state.project, key, value)),
   status: (text) => (statusLeft.textContent = text),
   hover: (h) => rhythm.setHover(h),
   begin: () => beginGesture(),
@@ -243,10 +248,13 @@ function show(project: Project, save: boolean) {
   const before = state.model;
   state.project = project;
   state.model = buildModel(project, cache);
-  state.affected = new Set(state.model.glyphs.filter((l) => !before.byName[l.name] || signature(before, l.name) !== signature(state.model, l.name)).map((l) => l.name));
+  // Changed glyphs, among those built before: the letters, and the other glyphs that were
+  // on screen (phase 8). Comparing every glyph would build them all on every edit.
+  const shown = letters.visible();
+  state.affected = new Set(state.model.names.filter((n) => before.isBuilt(n) && (state.model.isBuilt(n) || shown.has(n)) && signature(before, n) !== signature(state.model, n)));
   const rebuild = performance.now() - t0;
   const draw = redraw();
-  const set = state.model.glyphs.map((l) => l.name).join('') + state.project.brief.size;
+  const set = state.model.names.join('') + state.project.brief.size;
   if (set !== letterSet) {
     letterSet = set;
     proof.layout();

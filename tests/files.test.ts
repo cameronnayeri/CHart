@@ -80,9 +80,11 @@ describe('font naming', () => {
 });
 
 describe('project file version and migration', () => {
-  it('is at version 2', () => {
-    expect(PROJECT_VERSION).toBe(2);
-    expect(defaultProject().version).toBe(2);
+  // Phase 8 moved the file to version 3 (kerning pairs); the tests below that read older
+  // files expect the current version, whichever it is.
+  it('is at version 3', () => {
+    expect(PROJECT_VERSION).toBe(3);
+    expect(defaultProject().version).toBe(3);
   });
 
   it('opens a version 1 file from every earlier phase and draws the same letters', () => {
@@ -97,8 +99,8 @@ describe('project file version and migration', () => {
       const read = readProject(JSON.stringify(raw));
       expect(read.from).toBe(1);
       expect(read.newer).toBe(false);
-      expect(read.project.version).toBe(2);
-      expect(outlines(read.project)).toBe(outlines(sanitizeProject({ ...raw, version: 2 })));
+      expect(read.project.version).toBe(PROJECT_VERSION);
+      expect(outlines(read.project)).toBe(outlines(sanitizeProject({ ...raw, version: PROJECT_VERSION })));
     }
   });
 
@@ -122,10 +124,10 @@ describe('project file version and migration', () => {
   });
 
   it('opens a file from a newer version as far as it can, and says so', () => {
-    const raw = { ...JSON.parse(serializeProject(busy())), version: 3, somethingNew: { x: 1 } };
+    const raw = { ...JSON.parse(serializeProject(busy())), version: PROJECT_VERSION + 1, somethingNew: { x: 1 } };
     const read = readProject(JSON.stringify(raw));
     expect(read.newer).toBe(true);
-    expect(read.from).toBe(3);
+    expect(read.from).toBe(PROJECT_VERSION + 1);
     expect(read.project.weight.stem).toBe(96);
     expect(read.project).not.toHaveProperty('somethingNew');
   });
@@ -141,7 +143,7 @@ describe('project file version and migration', () => {
     const text = JSON.stringify({ version: 1, past: [v1(80), v1(90)], present: v1(100), future: [v1(110)] });
     const h = parseHistory(text)!;
     for (const p of [...h.past, h.present, ...h.future]) {
-      expect(p.version).toBe(2);
+      expect(p.version).toBe(PROJECT_VERSION);
       expect(p.parts.hook!.adjust.depth).toBeCloseTo(4.8, 9);
     }
   });
@@ -151,7 +153,7 @@ describe('a project reopens identically', () => {
   it.each([['blank', defaultProject()], ...PRESETS.map((p) => [p.id, presetProject(p.id)] as [string, Project]), ['a busy file', busy()]])('%s: saved and read back, it writes the same bytes and draws the same letters', (_, p) => {
     const text = serializeProject(p);
     const read = readProject(text);
-    expect(read.from).toBe(2);
+    expect(read.from).toBe(PROJECT_VERSION);
     expect(read.notes).toEqual([]);
     expect(serializeProject(read.project)).toBe(text);
     expect(outlines(read.project)).toBe(outlines(p));

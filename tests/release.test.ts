@@ -64,7 +64,8 @@ out = {"info": {k: getattr(f.info, k) for k in ["familyName", "styleName", "styl
   "order": f.glyphOrder, "glyphs": {}}
 for g in f:
   out["glyphs"][g.name] = {"advance": g.width, "unicodes": g.unicodes,
-    "contours": [[[p.x, p.y, p.type] for p in c.points] for c in g.contours]}
+    "contours": [[[p.x, p.y, p.type] for p in c.points] for c in g.contours],
+    "components": [[c.baseGlyph, c.transformation[4], c.transformation[5]] for c in g.components]}
 print(json.dumps(out))`;
     const r = JSON.parse(execFileSync(venvPython!, ['-c', script, dir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
     expect(r.info.familyName).toBe(src.familyName);
@@ -80,7 +81,10 @@ print(json.dumps(out))`;
       // Every point where the letter has it, rounded to whole units as the UFO stores them.
       // (A coordinate just under zero rounds to -0 in JavaScript; a font has only 0.)
       const R = (n: number) => Math.round(n) + 0;
-      const want = g.contours.map((c) => c.segs.flatMap((s) => s.kind === 'line'
+      // Phase 8: a glyph made of other glyphs (an accented letter, a spacing accent) is
+      // stored as components at whole-unit offsets, plus any outline of its own.
+      expect(u.components, g.name).toEqual((g.components ?? []).map((c) => [c.base, c.dx, c.dy]));
+      const want = (g.components ? g.ownContours ?? [] : g.contours).map((c) => c.segs.flatMap((s) => s.kind === 'line'
         ? [[R(s.to.x), R(s.to.y), 'line']]
         : [[R(s.c1.x), R(s.c1.y), null], [R(s.c2.x), R(s.c2.y), null], [R(s.to.x), R(s.to.y), 'curve']]));
       expect(u.contours, g.name).toEqual(want);

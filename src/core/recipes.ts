@@ -68,6 +68,8 @@ export const RECIPES: Record<string, Recipe> = {
   q: { from: 'p', transform: 'mirror' },
   // 5. Stems and hooks
   i: { steps: [stem(), { key: 'dot', part: 'dot', over: 'stem' }] },
+  // Phase 8: the dotless i, the base the accented i's are built on.
+  ı: { steps: [stem()] },
   l: { steps: [stem('ascender')] },
   j: {
     steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'descender' }, { key: 'stem', part: 'stem', top: 'xHeight', bottom: { hook: 'hook' } }, { key: 'dot', part: 'dot', over: 'stem' }],

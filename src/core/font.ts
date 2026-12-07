@@ -10,8 +10,14 @@ export interface GlyphSource {
   name: string;
   unicodes: number[];
   advance: number;
-  /** Contours may overlap. Overlaps are removed by the boolean engine or by fontmake. */
+  /** The whole outline. Contours may overlap. Overlaps are removed by the boolean engine or by fontmake. */
   contours: Shape;
+  /**
+   * Phase 8: other glyphs it is made of, by production name, and the contours of its own.
+   * The UFO keeps these as components; the in-browser OTF uses the whole outline.
+   */
+  components?: { base: string; dx: number; dy: number }[];
+  ownContours?: Shape;
 }
 
 export interface FontSource {
@@ -26,6 +32,8 @@ export interface FontSource {
   ascender: number;
   descender: number;
   glyphs: GlyphSource[];
+  /** Phase 8: kerning groups and pairs, as the UFO stores them, and the glyph pairs a GPOS table needs. */
+  kerning?: { groups: Record<string, string[]>; kerning: Record<string, Record<string, number>>; pairs: [string, string, number][] };
 }
 
 /** Left stem of the n: a plain rectangle from the baseline to the x-height. */

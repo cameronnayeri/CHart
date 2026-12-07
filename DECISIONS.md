@@ -833,3 +833,84 @@ A full rebuild of all 62 glyphs takes 9.9 ms. Every pair of lowercase letters, c
 ### Fix: scrubbing a value with one letter selected (reported after the review)
 
 With Edit set to one letter (Edit: m only), dragging a parameter's name moved it one step and stopped. The first step stored a new letter offset, which adds a row to the Letter group, so the panel rebuilt every row, and the row under the pointer was removed mid-drag. Typing in that scope lost the cursor after the first character for the same reason. Now the panel does not rebuild while a value is being scrubbed (it rebuilds when the drag ends), and when it rebuilds while a value is typed, the cursor goes back into the same field where it was. `tests/app-letters.test.ts` drags and types in letter scope; on the old panel the drag reached 85 instead of 104.
+
+## Phase 8: punctuation, accents, kerning (7 Dec 2026)
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| Basic Latin and Western European accents are covered | Every character of Basic Latin (U+0020 to U+007E) and of the Windows Western code page (Latin-1 plus the 27 characters 1252 adds) has a glyph with ink (the spaces excepted), mapped to its code point, under Adobe Glyph List production names, in the live OTF, the UFO and the fontmake release. 233 glyphs. Sound and with nothing held in the blank font and every preset, across every parameter's soft range and 50% past each end, and in 120 random projects (`tests/charset.test.ts`) |
+| Kerning works in the exported font | A kerned project gives a GPOS kern feature in the live OTF that opentype.js, fontTools and OTS read and HarfBuzz shapes with; the UFO's groups and kerning validate, and fontmake's OTF and TTF shape with the same values in HarfBuzz (`tests/kerning.test.ts`). In the app, Shift-drag on a join in the word strip kerns, and the proof font follows (`tests/app-kerning.test.ts`) |
+
+### What the new glyphs are made of
+
+- **Punctuation and symbols** (`src/core/symbols.ts`) are recipes over the capitals' kit, from the same parts as the letters: the period is the i's dot, the comma that dot with a tail, the exclamation mark a stem over it, the question mark a hook on a stem, the brackets stems and bars, the parentheses a tall round, the guillemets and < > a V turned on its side, the tilde two cups. Each recipe takes the lowercase's, the capitals' or the figures' sizes. So weight, contrast, the dot size and every trait reach them.
+- **Maths signs** are sized on the x-height (a plus four fifths of it across) and centred on half the cap height, so they sit level with figures and capitals. The first version measured them on the counter width and they came out about half the size they should be.
+- **Marks** are drawn twice, at the x-height and flatter for capitals (`acutecomb.case` and so on). The cedilla has one form: it hangs below the baseline, where capitals and lowercase share the room. The capital ring and tilde are as wide as the lowercase ones; a ring as small as the other capital marks would be all stroke.
+- **Accented letters** are components on anchors: the base, and the mark moved so its `_top` (or `_bottom`) lands on the base's `top` (or `bottom`). The i takes its marks on the dotless i. They keep the base's spacing, sides and kerning groups. The UFO keeps them as components.
+- **Extra letters**: æ œ Æ Œ are two letters joined, ø Ø an o with a stroke, ð þ Ð Þ built on o, p, D and P, µ a u with a descending stem, ß a tall stem whose top turns over in a hook into two bowls, like a B. The first ß (one big round on a hooked stem) read as a þ; this one reads as ß.
+- **Fractions and superiors** are the figures redrawn smaller.
+
+### Departures and choices
+
+- **Holds avoided at the recipe, not in the parts.** Small parts drawn with the letters' weights break the part generators' rules (a round's thin strokes over 30% of its height, a hook reach shorter than its strokes, a round under 100 units). Rather than change phase 1 to 7 generators, the recipes keep within them: the tilde's and ring's strokes are capped by their size, every symbol hook's reach is at least the weight leaving the stem plus the weight over its apex, the section sign and the R in ® take a lighter thin stroke. So nothing is held at any preset.
+- **Symbol spacing.** Each symbol is measured in its own height (bottom of its ink to its top, plus a unit so rounding never drops an extreme), with the lowercase's white per unit of height times **Punctuation spacing** (new parameter, default 1, Spacing group, shown with Show: all). Small marks get more (the period 1.9 times, the comma, colon, quotes and the like set in `SIDE_FACTOR`), the hyphen and guillemets less. Spiky symbols (dagger, braces) hold so much white inside their outline that the area rule pushed neighbours into them, so a symbol's side is never under half a stem. Dashes have fixed widths (the en dash half an em, the em dash an em), the underscore its own ink, so they join.
+- **Symbols are measured on a quarter as many rows** as letters: punctuation is set to a few units by eye in any case.
+- **Components sit at whole-unit offsets on the spaced glyph**, and the composite's outline is built from that, so the live font and the UFO agree to the unit. With fractional offsets, fontmake rounded twice and small glyphs differed from the live font.
+- **The live font rounds points before merging overlaps**, as fontmake does. Where strokes cross at a shallow angle (a comma's tail on its dot) the two orders put a corner a unit apart, which in a glyph that small was more than the release test's half-percent area tolerance. All earlier glyphs still pass the same comparison.
+- **Production names** from the Adobe Glyph List, `uniXXXX` otherwise. In the UFO, file names mark capitals with an underscore (`E_uro.glif` for Euro).
+
+### Kerning
+
+- **Groups are the side classes.** A pair is the right side of one glyph against the left side of the next; the n, m and h share a right side, so they kern alike. A side with no class is a group of its own letter and its accented forms (A with À Á Â Ã Ä Å). An accented letter is always in its base's groups.
+- **Stored in the project** as `kerning: { "first|second": value }`, each half a group (`@id`) or a glyph. A glyph pair wins over a pair with a group, as in the UFO: glyph with glyph, glyph with group, group with glyph, group with group. 0 removes a pair.
+- **Export.** The UFO gets `groups.plist` (`public.kern1.*`, `public.kern2.*`) and `kerning.plist`; fontmake writes the kern feature from them. opentype.js does not write GPOS, so the live font (proof, Export OTF) gets one from `src/core/gpos.ts`: one PairPos lookup with the pairs expanded, through an extension lookup only if it outgrows 16-bit offsets (opentype.js does not read extension lookups, which the first version used; fontTools did).
+- **Editing**, in the word strip: Shift-drag on the join between two letters kerns their groups, Shift-Alt-drag these two glyphs only (an exception), Shift-double-click removes the pair (Alt: the exception). The line is set with its kerning, the join shows its value, and the status line says where the value comes from. A drag is one step of undo. Starting a kerning drag takes the keyboard from the text box, so the next undo undoes the kerning and not the typing.
+- The project file is now **version 3** (it gained `kerning`). Version 2 files open unchanged.
+
+### Departure: glyphs built when first asked for
+
+A full rebuild of 233 glyphs took about 30 ms, against the 16 ms budget for a drag. The lowercase, capitals and figures are still built with the model on every change (10 ms, median, nothing cached). The other glyphs are built, measured and spaced when something first asks for them: a grid cell on screen, the strip, the proof, an export. The rules are the same, and a test checks that each glyph is the same built alone as built with all the others. Asking for the whole set, as an export or the proof does, takes 28 ms.
+
+To make it fit:
+
+- The letter grid draws the lowercase, capitals and figures on every change as before, and the other cells only when they are on screen or about to be; a cell scrolled out of sight is redrawn when it comes back. It has two headings, Marks, punctuation, symbols and Accented.
+- The status line shows the holds of the glyphs built so far. `model.limits` still builds everything when read, so the tests see every hold.
+- The changed-letter marks compare the letters and the cells on screen.
+- Two speed-ups that change no result: the side measure reads only the first ink from each side on each row instead of every run, and a build without a cache uses one of its own, so a part drawn twice in one build (a probe, then the part) is drawn once. The cache now holds 8000 entries; at 2000 it could empty on every frame.
+
+The perf test checks the same budget for the rebuild, and a new check keeps the whole set within four frames. In the app, a rebuild and redraw of every region is 12.3 ms (median), and the proof follows an edit in 100 to 145 ms.
+
+### Interface
+
+- The word strip and the proof take any character of the set. The proof text runs in sentences once the punctuation exists: capitals at the start, commas, a question now and then, a quoted word, a dash, and every eleventh word one with accents (café, Zürich, Øresund, Ærø and others), when its letters exist.
+- The proof font has the project's kerning.
+- The print proof adds the punctuation and symbols, the accented letters, and a line mixing them.
+- The header says Phase 8.
+
+### Phase 1 to 7 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/caps.test.ts`, `tests/letters.test.ts`, `tests/app-letters.test.ts`, `tests/app-caps.test.ts`: the glyph lists and the grid order start with the lowercase, capitals and figures as before; phase 8's glyphs follow them.
+- `tests/app-presets.test.ts`: the grid holds a to z, A to Z and 0 to 9 among the new glyphs.
+- `tests/spacing.test.ts`, `tests/app-spacing.test.ts`: the dotless i joins the n's left and the i's right side classes (it is the i's stem).
+- `tests/letters.test.ts`: the table of what each parameter redraws gains Punctuation spacing (neither n nor o).
+- `tests/files.test.ts`, `tests/app-files.test.ts`: they expected version 2 by number. They now expect the current version, and one checks that it is 3.
+- `tests/release.test.ts`: a glyph made of components is compared as components (base and whole-unit offsets) plus its own outline, since that is how the UFO stores it. Plain glyphs are compared point for point as before. The fontmake comparison is unchanged and passes.
+- `tests/perf.test.ts`: the log line says what is built; a new check for the whole set.
+- Tests written this phase and wrong before they ever passed: the kerning groups test listed d and q with the o (their left side is a bowl, a class of its own); the soundness check treated marks and the no-break space as letters (marks have no advance by design, and the no-break space has the word space, which is 0 when the word space is set to 0); the UFO file name of Euro is `E_uro.glif`; the strip kerning test counted the join of T and o one slot early.
+- New: `tests/charset.test.ts` (coverage, soundness, names, punctuation from parts, spacing, accents, the proof text, glyphs built on first use, golden outlines in `tests/golden/*-phase8.json`), `tests/kerning.test.ts`, `tests/app-kerning.test.ts`.
+
+### For review by eye
+
+Renders are in `build/review/`: `phase8-glyphs-<preset>.png` (every new glyph, with its advance shaded) and `phase8-app.png`, `phase8-app-grid.png`.
+
+- **The question mark** is the least settled shape: a hook, a short stem and a stroke leaning in to the dot. At text size it can read like a glottal stop. Say how you want it built.
+- **ß** is built like a B on a hooked stem. Whether you want the other common form (a long s joined to a z-like lower half).
+- **Mark sizes**, the capital marks most of all (the caron on Š is small), and how high marks sit above the x-height and the cap height.
+- **Punctuation spacing**: the period, comma and quotes against the words beside them (the `SIDE_FACTOR` table is a starting point), and whether 1 is right for Punctuation spacing.
+- **The maths signs** at their new size, and the guillemets.
+- **Kern a few pairs** (AV, To, Te, LT, y.) in the strip and read them in the proof.
+- **Phase 5, 6 and 7 lists** are still open.

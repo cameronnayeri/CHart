@@ -5,7 +5,7 @@
 // change), and places the result: next to the part before it, cut open (clip.ts), or
 // turned over (transform.ts). Spacing then reads the finished letters (spacing.ts).
 
-import { type Pt, type Shape, bounds, pt } from './geometry.ts';
+import { type Pt, type Shape, bounds, pt, translate } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
@@ -14,20 +14,72 @@ import type { NodeDelta } from './project.ts';
 import { flipPartY, mirrorPart, movePart, rotatePart, turnPart } from './transform.ts';
 import { type Line, LETTERS, recipeOf, stepsOf } from './recipes.ts';
 import {
-  type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf, zoneExtremes,
+  type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromMargins, moveMeasure, rows, scanMargins, sideClassOf, zoneExtremes,
 } from './spacing.ts';
 import { type FontSource, type GlyphSource, notdef } from './font.ts';
 import { type FontInfo, FONT_INFO_DEFAULTS } from './naming.ts';
 
-import { type Box, type CapSize, type Kit, CAPS, CAP_RECIPES, FIGURES, FIGURE_RECIPES, glyphName } from './caps.ts';
+import { type Box, type CapRecipe, type CapSize, type Kit, type Placing, CAPS, CAP_RECIPES, FIGURES, FIGURE_RECIPES } from './caps.ts';
+import { SYMBOL_RECIPES } from './symbols.ts';
+import { ACCENTED, ACCENTED_GLYPHS, MARK_GLYPHS, markOf } from './accents.ts';
+import { REQUIRED_CHARS, glyphNameOf, unicodeOf } from './charset.ts';
+import { kernPairs, ufoKerning } from './kerning.ts';
 
 export { LETTERS, CAPS, FIGURES };
 
-/** Which set a glyph belongs to: its spacing zone and target follow from it. */
-export type GlyphGroup = 'lower' | 'cap' | 'figure';
-export const groupOf = (name: string): GlyphGroup => (/^[A-Z]$/.test(name) ? 'cap' : /^[0-9]$/.test(name) ? 'figure' : 'lower');
-/** Every glyph drawn, in build order: lowercase, capitals, figures. */
-export const GLYPHS: readonly string[] = [...LETTERS, ...CAPS, ...FIGURES];
+/**
+ * Which set a glyph belongs to: its spacing zone and target follow from it. Phase 8 adds
+ * punctuation and symbols (each spaced in its own height) and marks (not spaced: they
+ * are components of the accented letters).
+ */
+export type GlyphGroup = 'lower' | 'cap' | 'figure' | 'symbol' | 'mark';
+
+/** Letters drawn with the kit (symbols.ts) that are spaced as lowercase or as capitals. */
+const LOWER_EXTRA = ['ı', 'æ', 'œ', 'ø', 'ß', 'ð', 'þ', 'µ'];
+const CAP_EXTRA = ['Æ', 'Œ', 'Ø', 'Ð', 'Þ'];
+const OLD = new Set<string>([...LETTERS, ...CAPS, ...FIGURES]);
+const ACCENTED_SET = new Set(ACCENTED_GLYPHS);
+
+/** Punctuation, symbols and the extra letters, in code point order, then the marks (drawn first). */
+export const SYMBOLS: readonly string[] = [
+  ...MARK_GLYPHS,
+  'ı',
+  ...REQUIRED_CHARS.filter((c) => c !== ' ' && !OLD.has(c) && !ACCENTED_SET.has(c)),
+];
+
+export function groupOf(name: string): GlyphGroup {
+  if (ACCENTED[name]) return groupOf(ACCENTED[name].base);
+  if ((LETTERS as readonly string[]).includes(name) || LOWER_EXTRA.includes(name)) return 'lower';
+  if ((CAPS as readonly string[]).includes(name) || CAP_EXTRA.includes(name)) return 'cap';
+  if ((FIGURES as readonly string[]).includes(name)) return 'figure';
+  if (markOf(name)) return 'mark';
+  return 'symbol';
+}
+
+/** Every glyph drawn, in build order: lowercase, capitals, figures, then (phase 8) symbols and marks, then accented letters. */
+export const GLYPHS: readonly string[] = [...LETTERS, ...CAPS, ...FIGURES, ...SYMBOLS, ...ACCENTED_GLYPHS];
+
+/** Glyphs with an outline of their own: every glyph but the accented letters. */
+const DRAWN_SET = new Set<string>([...LETTERS, ...CAPS, ...FIGURES, ...SYMBOLS]);
+
+/** Sides of a glyph with fixed spacing, or none: punctuation is otherwise measured in its own height. */
+const FIXED_ADVANCE: Record<string, (upm: number, ink: number) => number> = {
+  '–': (upm) => upm / 2,
+  '—': (upm) => upm,
+  // Underscores join up: the advance is the ink, rounded up so the rounded outline fits.
+  _: (_upm, ink) => Math.ceil(ink - 1e-6),
+};
+
+/**
+ * Small marks sit in a lot of white of their own: measured in their own height, a period
+ * gets the sidebearing of an o's side, which is tight beside a word. These glyphs take
+ * that much more white (a starting point; a letter offset changes any of them).
+ */
+const SIDE_FACTOR: Record<string, number> = {
+  '.': 1.9, ',': 1.9, ':': 1.7, ';': 1.7, '…': 1.5, '‚': 1.9, '„': 1.6, '·': 1.4, '•': 1.1,
+  "'": 1.3, '"': 1.2, '‘': 1.6, '’': 1.6, '“': 1.4, '”': 1.4, '!': 1.25, '¡': 1.25, '?': 1, '¿': 1,
+  '-': 0.75, '\u00ad': 0.75, '«': 0.8, '»': 0.8, '‹': 0.8, '›': 0.8,
+};
 
 export interface PartInstance {
   /** Unique within the letter, e.g. `stem`, `arch`, `arch2`. */
@@ -71,9 +123,14 @@ export interface SideInfo {
 
 export interface Letter {
   name: string;
-  /** Lowercase, capital or figure (phase 7): decides the spacing zone. */
+  /** Lowercase, capital or figure (phase 7), symbol or mark (phase 8): decides the spacing zone. */
   group: GlyphGroup;
-  unicode: number;
+  /** Its code point; none for a glyph used only as a component (the capital marks). */
+  unicode?: number;
+  /** Other glyphs it is made of (phase 8): an accented letter's base and mark, the a and e of æ. In glyph coordinates. */
+  components?: Component[];
+  /** Where marks attach (phase 8): top and bottom on letters, _top and _bottom on marks. */
+  anchors?: Record<string, Pt>;
   parts: PartInstance[];
   /** All contours in glyph coordinates. Parts may overlap. */
   contours: Shape;
@@ -106,14 +163,29 @@ export interface Model {
   /** Capitals and figures, in build order (phase 7). */
   caps: Letter[];
   figures: Letter[];
-  /** Every glyph: lowercase, capitals, figures. */
+  /** Punctuation, symbols, marks and the extra letters (phase 8). */
+  symbols: Letter[];
+  /** Accented letters, built from components (phase 8). */
+  accented: Letter[];
+  /** Every glyph: lowercase, capitals, figures, then the phase 8 glyphs. */
   glyphs: Letter[];
+  /**
+   * Every glyph by name. From phase 8 the lowercase, capitals and figures are built with
+   * the model and the rest when first asked for, here or through the lists above (see
+   * buildModel), so asking for one glyph builds that glyph and what it is made of.
+   */
   byName: Record<string, Letter>;
+  /** Every glyph's name, in build order, without building any (phase 8). */
+  names: readonly string[];
+  /** Whether a glyph has been built yet (phase 8). */
+  isBuilt(name: string): boolean;
   /** Advance of the space. */
   space: number;
   spacing: SpacingInfo;
-  /** Values a generator clamped to keep a shape valid, as `letter part: what`. */
+  /** Values a generator clamped to keep a shape valid, as `letter part: what`. Reading it builds every glyph. */
   limits: string[];
+  /** The holds of the glyphs built so far, without building the rest (phase 8): what the status line shows. */
+  limitsSoFar: string[];
 }
 
 // ---------- part cache ----------
@@ -121,12 +193,19 @@ export interface Model {
 
 export type PartCache = Map<string, PartShape>;
 
+/**
+ * Entries a cache keeps before it starts again. A rebuild of the phase 8 glyph set makes
+ * about 1500, so the limit holds a few rebuilds; at the phase 7 limit (2000) a drag
+ * emptied the cache on every frame and nothing was reused.
+ */
+const CACHE_LIMIT = 8000;
+
 function generate<K extends PartType>(type: K, input: PartInputs[K], cache?: PartCache): PartShape {
   if (!cache) return GENERATORS[type](input);
   const key = type + '|' + Object.values(input).join(',');
   let shape = cache.get(key);
   if (!shape) {
-    if (cache.size > 2000) cache.clear();
+    if (cache.size > CACHE_LIMIT) cache.clear();
     shape = GENERATORS[type](input);
     cache.set(key, shape);
   }
@@ -258,7 +337,7 @@ function cached(kind: string, f: () => PartShape, key: Record<string, number | s
   const k = kind + '|' + Object.values(key).join(',');
   let shape = cache.get(k);
   if (!shape) {
-    if (cache.size > 2000) cache.clear();
+    if (cache.size > CACHE_LIMIT) cache.clear();
     shape = f();
     cache.set(k, shape);
   }
@@ -567,10 +646,11 @@ function build(letter: string, r: Resolver, project: Project, cache?: PartCache)
 // ---------- capitals and figures (phase 7) ----------
 
 /** Sizes of the capitals or the figures, for one letter's resolver. */
-function capSize(r: Resolver, group: 'cap' | 'figure'): CapSize {
+function capSize(r: Resolver, group: SizeGroup, upm = 1000): CapSize {
   const X = r.get('metrics.xHeight');
-  const H = r.get(group === 'cap' ? 'metrics.capHeight' : 'metrics.figureHeight');
-  const k = r.get('weight.capRatio');
+  const C = r.get('metrics.capHeight'), F = r.get('metrics.figureHeight');
+  const H = group === 'cap' ? C : group === 'figure' ? F : X;
+  const k = group === 'lower' ? 1 : r.get('weight.capRatio');
   const stem = r.get('weight.stem') * k;
   const S = (r.get('weight.stem') + r.get('stem.weightOffset')) * k;
   const D = stem * r.get('diagonal.weight');
@@ -581,21 +661,50 @@ function capSize(r: Resolver, group: 'cap' | 'figure'): CapSize {
     side: stem * r.get('weight.curveWeight'),
     D,
     vertex: D * (1 - clamp01(r.get('diagonal.vertexThinning'))),
-    W: r.get(group === 'cap' ? 'proportion.capWidth' : 'proportion.figureWidth'),
+    W: r.get(group === 'cap' ? 'proportion.capWidth' : group === 'figure' ? 'proportion.figureWidth' : 'proportion.counterWidth'),
     roundRatio: r.get('proportion.roundRatio'),
     bar: r.get('proportion.capBar'),
     aperture: clamp01(r.get('traits.aperture')) * 90,
     hookDepth: r.get('hook.depth') * (H / Math.max(X, 1)),
     xHeight: X,
+    // Phase 8: what punctuation and marks are measured against. The dot is the i's.
+    X, C, F,
+    asc: r.get('metrics.ascender'), desc: r.get('metrics.descender'),
+    upm,
+    dot: (r.get('weight.stem') + r.get('stem.weightOffset')) * r.get('dot.size'),
+    dotGap: r.get('dot.gap'),
+    axis: X * 0.56,
   };
 }
+
+/** Which proportions a glyph built with the kit takes: the lowercase's, the capitals' or the figures'. */
+export type SizeGroup = 'lower' | 'cap' | 'figure';
+
+/** A glyph that is another drawn glyph, placed: an accented letter's base, or the a and e of æ. */
+export interface Component {
+  name: string;
+  dx: number;
+  dy: number;
+}
+
+/** A glyph as drawn, at its own origin: for the kit's components. */
+type DrawnLookup = (name: string) => { built: Built; contours: Shape } | undefined;
 
 /** Run a capital's or a figure's recipe (caps.ts) with a kit that places parts. */
 function buildShaped(letter: string, r: Resolver, project: Project, cache?: PartCache): Built {
   const group = groupOf(letter) as 'cap' | 'figure';
-  const s = capSize(r, group);
-  const recipe = (group === 'cap' ? CAP_RECIPES : FIGURE_RECIPES)[letter];
+  return runKit(letter, r, project, capSize(r, group), (group === 'cap' ? CAP_RECIPES : FIGURE_RECIPES)[letter], cache).built;
+}
+
+/**
+ * Run a recipe with a kit that places parts (caps.ts). From phase 8 the kit can also
+ * place dots, other drawn glyphs as components, and groups of parts turned, mirrored or
+ * moved together, and can be given other sizes for one part of a glyph (the small
+ * figures of a fraction).
+ */
+function runKit(letter: string, r: Resolver, project: Project, s0: CapSize, recipe: CapRecipe, cache?: PartCache, drawn?: DrawnLookup): { built: Built; components: Component[] } {
   const out: Built = [];
+  const components: Component[] = [];
   const own = project.letters[letter]?.nodes;
   const letterEdits = (key: string) => {
     if (!own) return undefined;
@@ -614,8 +723,65 @@ function buildShaped(letter: string, r: Resolver, project: Project, cache?: Part
   const tension = r.get('traits.tension'), agreement = r.get('traits.agreement'), stress = r.get('traits.stressAngle');
   const terminalAngle = r.get('traits.terminalAngle');
 
+  const make = (s: CapSize): Kit => {
   const kit: Kit = {
     s,
+    sized: (o) => make({ ...s, ...o }),
+    dot(key, cx, y, size = s.dot) {
+      const input: PartInputs['dot'] = { cx, y, size, roundness: r.get('dot.roundness') };
+      const e = edit(generate('dot', input, cache), 'dot', key);
+      push(key, 'dot', e.shape, { ...input }, e);
+      return boxOf(e.shape);
+    },
+    comp(name, dx = 0, dy = 0) {
+      const d = drawn?.(name);
+      if (!d) throw new Error(`${letter}: no glyph ${name} to use as a component`);
+      components.push({ name, dx, dy });
+      const b = bounds(d.contours);
+      const parts: Record<string, Box> = {};
+      for (const p of d.built) {
+        const pb = bounds(p.shape.contours);
+        parts[p.key] = { x0: pb.xMin + dx, x1: pb.xMax + dx, y0: pb.yMin + dy, y1: pb.yMax + dy };
+      }
+      return { x0: b.xMin + dx, x1: b.xMax + dx, y0: b.yMin + dy, y1: b.yMax + dy, parts };
+    },
+    place(fn, tIn) {
+      const start = out.length;
+      const own = fn();
+      const placed = out.slice(start);
+      if (!placed.length) return { x0: 0, x1: 0, y0: 0, y1: 0 };
+      const b = bounds(placed.flatMap((p) => p.shape.contours));
+      const cx = (b.xMin + b.xMax) / 2, cy = (b.yMin + b.yMax) / 2;
+      // fn may ask to be mirrored or turned over, as a recipe does; tIn may depend on the box.
+      const t: Placing = { ...(own === 'mirror' ? { mirror: true } : own === 'rotate180' ? { rotate: true } : {}), ...(typeof tIn === 'function' ? tIn({ x0: b.xMin, x1: b.xMax, y0: b.yMin, y1: b.yMax }) : tIn) };
+      const moved = placed.map((p) => {
+        let shape = p.shape, orient = p.orient, editable = p.editable;
+        if (t.turn) {
+          // A quarter turn about the group's middle. A turned part has no edit frame the editor can follow yet.
+          shape = movePart(shape, -cx, -cy);
+          shape = t.turn === 'cw' ? turnPart(shape) : turnPart(turnPart(turnPart(shape)));
+          shape = movePart(shape, cx, cy);
+          editable = [];
+        }
+        if (t.rotate) {
+          shape = rotatePart(shape, cx, cy);
+          orient = { x: (-orient.x) as 1 | -1, y: (-orient.y) as 1 | -1 };
+        }
+        if (t.mirror) {
+          shape = mirrorPart(shape, cx);
+          orient = { x: (-orient.x) as 1 | -1, y: orient.y };
+        }
+        if (t.flip) {
+          shape = flipPartY(shape, cy);
+          orient = { x: orient.x, y: (-orient.y) as 1 | -1 };
+        }
+        shape = movePart(shape, t.dx ?? 0, t.dy ?? 0);
+        return { ...p, shape, orient, editable };
+      });
+      out.splice(start, placed.length, ...moved);
+      const nb = bounds(moved.flatMap((p) => p.shape.contours));
+      return { x0: nb.xMin, x1: nb.xMax, y0: nb.yMin, y1: nb.yMax };
+    },
     stem(key, x, bottom = 0, top = s.H, weight = s.S) {
       const input: PartInputs['stem'] = { weight, bottom, top, topCut: 0 };
       const e = edit(generate('stem', input, cache), 'stem', key);
@@ -763,15 +929,17 @@ function buildShaped(letter: string, r: Resolver, project: Project, cache?: Part
       return boxOf(shape);
     },
   };
+  return kit;
+  };
 
-  const transform = recipe(kit);
+  const transform = recipe(make(s0));
   if (transform) {
     const b = bounds(out.flatMap((p) => p.shape.contours));
     const cx = (b.xMin + b.xMax) / 2;
-    if (transform === 'rotate180') return out.map((p) => ({ ...p, shape: rotatePart(p.shape, cx, s.H / 2), transform: 'rotate180', orient: { x: (-p.orient.x) as 1 | -1, y: (-p.orient.y) as 1 | -1 } }));
-    return out.map((p) => ({ ...p, shape: mirrorPart(p.shape, cx), transform: 'mirror', orient: { x: (-p.orient.x) as 1 | -1, y: p.orient.y } }));
+    if (transform === 'rotate180') return { built: out.map((p) => ({ ...p, shape: rotatePart(p.shape, cx, s0.H / 2), transform: 'rotate180', orient: { x: (-p.orient.x) as 1 | -1, y: (-p.orient.y) as 1 | -1 } })), components };
+    return { built: out.map((p) => ({ ...p, shape: mirrorPart(p.shape, cx), transform: 'mirror', orient: { x: (-p.orient.x) as 1 | -1, y: p.orient.y } })), components };
   }
-  return out;
+  return { built: out, components };
 }
 
 // ---------- model ----------
@@ -783,18 +951,47 @@ function roundedShape(shape: Shape, dx: number): Shape {
 }
 
 /** The whole pipeline. Pass the same cache on every call to rebuild only what changed. */
-export function buildModel(project: Project, cache?: PartCache): Model {
+export function buildModel(project: Project, given?: PartCache): Model {
+  // Without a cache from the caller, one for this build alone: from phase 8 many glyphs
+  // draw the same part twice (a probe to measure, then the part; a comma's dot and the
+  // period's), and it is drawn once.
+  const cache = given ?? new Map();
   const font = createResolver(project);
   const limits: string[] = [];
+  const resolverOf = (name: string) => (project.letters[name]?.offsets ? createResolver(project, name) : font);
 
-  // 1. Draw every letter at its own origin.
-  const drawn = GLYPHS.map((name) => {
-    const r = project.letters[name]?.offsets ? createResolver(project, name) : font;
-    const built = groupOf(name) === 'lower' ? build(name, r, project, cache) : buildShaped(name, r, project, cache);
+  // 1. Draw every glyph at its own origin: the letters and figures, then (phase 8) the
+  //    marks, punctuation, symbols and extra letters, which may use the glyphs before
+  //    them as components.
+  type Drawn = { name: string; built: Built; components: Component[]; contours: Shape; box: ReturnType<typeof bounds> };
+  const drawnBy = new Map<string, Drawn>();
+  // A component is drawn when a recipe first asks for it.
+  const lookup: DrawnLookup = (n) => drawnBy.get(n) ?? (DRAWN_SET.has(n) ? draw(n) : undefined);
+  const draw = (name: string): Drawn => {
+    const done = drawnBy.get(name);
+    if (done) return done;
+    const r = resolverOf(name);
+    let built: Built, components: Component[] = [];
+    if (OLD.has(name) || name === 'ı') {
+      built = groupOf(name) === 'lower' ? build(name, r, project, cache) : buildShaped(name, r, project, cache);
+    } else {
+      const recipe = SYMBOL_RECIPES[name];
+      ({ built, components } = runKit(name, r, project, capSize(r, recipe.size, project.metrics.upm ?? 1000), recipe.draw, cache, lookup));
+    }
     for (const p of built) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
-    const contours = built.flatMap((p) => p.shape.contours);
-    return { name, built, contours, box: bounds(contours) };
-  });
+    const contours = [
+      ...built.flatMap((p) => p.shape.contours),
+      ...components.flatMap((c) => translate(drawnBy.get(c.name)!.contours, c.dx, c.dy)),
+    ];
+    const d = { name, built, components, contours, box: bounds(contours) };
+    drawnBy.set(name, d);
+    return d;
+  };
+  // From phase 8 only the lowercase, the capitals and the figures are drawn here: over a
+  // hundred more glyphs would not fit in the frame a drag allows. The others are drawn,
+  // measured and spaced when first asked for (step 6), with the same rules, so a glyph is
+  // the same whenever it is built.
+  const drawn = [...LETTERS, ...CAPS, ...FIGURES].map(draw);
 
   // 2. Measure the white. The target is the space ratio times the n counter.
   const xHeight = font.get('metrics.xHeight');
@@ -802,7 +999,7 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   const zone: Zone = { bottom: -over, top: xHeight + over };
   const H = zone.top - zone.bottom;
   const depth = font.get('spacing.depth') * xHeight;
-  const n = drawn.find((d) => d.name === 'n');
+  const n = drawnBy.get('n');
   const nCounter = n ? counterArea(n.contours, xHeight) : font.get('proportion.counterWidth') * xHeight;
   const target = font.get('spacing.spaceRatio') * nCounter;
   // Capitals and figures are measured in their own zones, up to the cap height and the
@@ -810,33 +1007,70 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   // height, times the cap spacing ratio.
   const capHeight = font.get('metrics.capHeight'), figureHeight = font.get('metrics.figureHeight');
   const groupZone = (top: number): Zone => ({ bottom: -over, top: top + over });
-  const groupTarget = (z: Zone) => (target / H) * (z.top - z.bottom) * font.get('spacing.capRatio');
+  const groupTarget = (z: Zone, ratio = font.get('spacing.capRatio')) => (target / H) * (z.top - z.bottom) * ratio;
   const capZone = groupZone(capHeight), figureZone = groupZone(figureHeight);
-  const zones: Record<GlyphGroup, { zone: Zone; target: number }> = {
+  const zones: Record<'lower' | 'cap' | 'figure', { zone: Zone; target: number }> = {
     lower: { zone, target },
     cap: { zone: capZone, target: groupTarget(capZone) },
     figure: { zone: figureZone, target: groupTarget(figureZone) },
   };
-  const rowsOf: Record<GlyphGroup, number[]> = {
-    // As many rows per unit of height as the lowercase gets, so a taller zone is read as finely.
-    lower: rows(zone.bottom, zone.top, ROWS),
-    cap: rows(capZone.bottom, capZone.top, Math.ceil(ROWS * (capZone.top - capZone.bottom) / H)),
-    figure: rows(figureZone.bottom, figureZone.top, Math.ceil(ROWS * (figureZone.top - figureZone.bottom) / H)),
-  };
-  const measured = new Map<string, Record<Side, SideMeasure>>(drawn.map((d) => {
+  // As many rows per unit of height as the lowercase gets, so a taller zone is read as finely.
+  const rowsFor = (z: Zone) => rows(z.bottom, z.top, Math.max(8, Math.ceil(ROWS * (z.top - z.bottom) / H)));
+  const rowsOf = { lower: rows(zone.bottom, zone.top, ROWS), cap: rowsFor(capZone), figure: rowsFor(figureZone) };
+  // Punctuation and symbols (phase 8) are measured in their own height, from the bottom
+  // of their ink to its top, with the lowercase's white per unit of height times the
+  // symbol spacing ratio: a period sits in a short zone at the baseline, a parenthesis in
+  // a tall one.
+  const symbolRatio = font.get('spacing.symbolRatio');
+  const zoneFor = (d: Drawn): { zone: Zone; target: number; ys: number[] } | null => {
     const g = groupOf(d.name);
-    const ys = rowsOf[g];
-    const runs = scanRows(d.contours, ys);
-    const exact = zoneExtremes(d.contours, zones[g].zone);
-    return [d.name, { left: measureFromRows(runs, ys, 'left', depth, exact.min), right: measureFromRows(runs, ys, 'right', depth, exact.max) }];
-  }));
+    if (g === 'mark' || !d.contours.length || FIXED_ADVANCE[d.name]) return null;
+    if (g !== 'symbol') return { ...zones[g], ys: rowsOf[g] };
+    // At least a unit past the ink, so an extreme at the top or bottom of the ink (an
+    // acute's upper end) stays inside when the font rounds it.
+    const z: Zone = { bottom: d.box.yMin - Math.max(over, 1), top: d.box.yMax + Math.max(over, 1) };
+    // A quarter as many rows per unit of height as the letters: punctuation is set by eye
+    // to a few units in any case, and there are over a hundred of these glyphs to measure
+    // inside the frame.
+    const ys = rows(z.bottom, z.top, Math.max(8, Math.ceil((ROWS / 4) * (z.top - z.bottom) / H)));
+    return { zone: z, target: groupTarget(z, symbolRatio * (SIDE_FACTOR[d.name] ?? 1)), ys };
+  };
+  const zoneOfName = new Map<string, ReturnType<typeof zoneFor>>();
+  const zoneOf = (name: string) => {
+    if (!zoneOfName.has(name)) zoneOfName.set(name, zoneFor(draw(name)));
+    return zoneOfName.get(name)!;
+  };
+  const none = (side: Side): SideMeasure => ({ side, ys: [], margins: [], extreme: 0, limit: 0, area: 0 });
+  const measured = new Map<string, Record<Side, SideMeasure>>();
+  const measure = (name: string): Record<Side, SideMeasure> => {
+    const done = measured.get(name);
+    if (done) return done;
+    const d = draw(name);
+    const z = zoneOf(name);
+    let out: Record<Side, SideMeasure>;
+    if (!z) {
+      const b = d.contours.length ? d.box : { xMin: 0, xMax: 0 };
+      out = { left: { ...none('left'), extreme: b.xMin }, right: { ...none('right'), extreme: b.xMax } };
+    } else {
+      const m = scanMargins(d.contours, z.ys);
+      const exact = zoneExtremes(d.contours, z.zone);
+      out = { left: measureFromMargins(m.left, z.ys, 'left', depth, exact.min), right: measureFromMargins(m.right, z.ys, 'right', depth, exact.max) };
+    }
+    measured.set(name, out);
+    return out;
+  };
+  for (const d of drawn) measure(d.name);
 
   // 3. Each side takes its class's value, measured on the first member that exists,
   //    plus the class offset and the letter offset. Sidebearings and advances are
   //    rounded to whole units, as the font stores them.
-  const drawnContours = (name: string) => drawn.find((d) => d.name === name)!.contours;
-  const glyphs: Letter[] = drawn.map(({ name, built, box }) => {
-    const own = measured.get(name)!;
+  const upm = project.metrics.upm ?? 1000;
+  const spaceAdvance = Math.max(0, Math.round(font.get('spacing.wordSpace')));
+  const symbolFloor = Math.max(0, font.get('weight.stem') * 0.5);
+  const space = ({ name, built, components, contours: shape, box }: Drawn): Letter => {
+    const own = measure(name);
+    const z = zoneOf(name);
+    const group = groupOf(name);
     const side = (s: Side) => {
       const cls = sideClassOf(name, s);
       // A class shares one measurement because its sides are the same part. A letter that
@@ -847,57 +1081,90 @@ export function buildModel(project: Project, cache?: PartCache): Model {
         const d = project.letters[l];
         return !!d && (Object.keys(d.offsets ?? {}).length > 0 || Object.keys(d.nodes ?? {}).length > 0 || !!d.recipe);
       };
-      const measuredOn = ownShape(name) ? name : cls.members.find((m) => measured.has(m) && !ownShape(m)) ?? name;
+      // Every glyph that is drawn can be measured on (phase 8: the first member that is
+      // drawn, built now if it was not yet, as when every glyph was drawn first).
+      const measuredOn = ownShape(name) ? name : cls.members.find((m) => DRAWN_SET.has(m) && !ownShape(m)) ?? name;
       const classOffset = cls.members.length > 1 ? project.sideClasses?.[cls.id] ?? 0 : 0;
       const letterOffset = project.letters[name]?.spacing?.[s] ?? 0;
-      const z = zones[groupOf(name)];
-      const auto = autoSidebearing(measured.get(measuredOn)![s], z.target, z.zone.top - z.zone.bottom);
+      const zm = (DRAWN_SET.has(measuredOn) ? zoneOf(measuredOn) : null) ?? z;
+      let auto = zm ? autoSidebearing(measure(measuredOn)[s], zm.target, zm.zone.top - zm.zone.bottom) : 0;
+      // A spiky symbol (the dagger, a brace) holds so much white inside its outline that
+      // the area rule would push its neighbours into it. Its sides keep at least half a
+      // stem, as a typesetter would set them by eye (phase 8).
+      if (group === 'symbol') auto = Math.max(auto, symbolFloor);
       return { classId: cls.id, classLabel: cls.label, members: cls.members, measuredOn, auto, classOffset, letterOffset, total: auto + classOffset + letterOffset };
     };
     const L = side('left'), R = side('right');
-    // Hold: a letter is never narrower than its own ink, so it cannot overlap the
-    // next copy of itself. Only reached when the space ratio is far below its range.
-    // Measured inside the zone: a j's hook may reach under the letter before it, and an
-    // f's under the letter after, as they should.
-    const short = -(L.total + R.total);
-    if (short > 0) {
-      L.total += short / 2;
-      R.total += short / 2;
-      limits.push(`${name} spacing: sidebearings held so the letter does not overlap itself`);
+    const width = shape.length ? box.xMax - box.xMin : 0;
+    let lsb: number, advance: number, dx: number;
+    if (group === 'mark') {
+      // A mark keeps its place: centred on x = 0, with no width of its own.
+      lsb = shape.length ? box.xMin : 0;
+      advance = 0;
+      dx = 0;
+    } else if (!shape.length) {
+      // The no-break space.
+      lsb = 0;
+      advance = spaceAdvance;
+      dx = 0;
+    } else if (FIXED_ADVANCE[name]) {
+      advance = Math.round(FIXED_ADVANCE[name](upm, width) + L.letterOffset + R.letterOffset);
+      lsb = Math.round((advance - width) / 2 + L.letterOffset);
+      dx = lsb - box.xMin;
+    } else {
+      // Hold: a letter is never narrower than its own ink, so it cannot overlap the
+      // next copy of itself. Only reached when the space ratio is far below its range.
+      // Measured inside the zone: a j's hook may reach under the letter before it, and an
+      // f's under the letter after, as they should.
+      const short = -(L.total + R.total);
+      if (short > 0) {
+        L.total += short / 2;
+        R.total += short / 2;
+        limits.push(`${name} spacing: sidebearings held so the letter does not overlap itself`);
+      }
+      // A sidebearing is measured from the outermost ink in the zone; the font measures
+      // it from the outermost ink anywhere (the bounding box). Where the letter reaches
+      // further outside the zone (a hook, say), the font's sidebearing is that much smaller.
+      lsb = Math.round(L.total - (own.left.extreme - box.xMin));
+      // Never narrower than its own ink inside the zone: rounding must not undo the hold.
+      const inkStart = Math.max(0, lsb + (own.left.extreme - box.xMin));
+      dx = lsb - box.xMin;
+      // The font rounds every point to a whole unit, which moves the right extreme by up to
+      // half a unit; rounding the advance as well could leave the right side a whole unit
+      // off. So the advance is set from the right extreme as the font will have it (phase 7).
+      // That holds when the right extreme is a point of the outline (a node, or a curve's
+      // widest point), which rounding moves. Where it is the place a slanted edge leaves
+      // the zone (the r's cut terminal), the rows found it and it is used as measured.
+      const zoneHere = z!.zone;
+      const atPoint = Math.abs(zoneExtremes(shape, zoneHere).max - own.right.extreme) < 1e-6;
+      const rounded = atPoint ? zoneExtremes(roundedShape(shape, dx), zoneHere).max : NaN;
+      const fontRight = Number.isFinite(rounded) ? rounded : own.right.extreme + dx;
+      const inZone = own.right.extreme - own.left.extreme;
+      // Never narrower than its own ink in the zone, whatever the rounding did.
+      advance = Math.max(Math.round(fontRight + R.total), short > -1 ? Math.ceil(inkStart + inZone) : -Infinity, Math.ceil(inZone - 1e-9));
     }
-    // A sidebearing is measured from the outermost ink in the zone; the font measures
-    // it from the outermost ink anywhere (the bounding box). Where the letter reaches
-    // further outside the zone (a hook, say), the font's sidebearing is that much smaller.
-    const width = box.xMax - box.xMin;
-    const lsb = Math.round(L.total - (own.left.extreme - box.xMin));
-    // Never narrower than its own ink inside the zone: rounding must not undo the hold.
-    const inkStart = Math.max(0, lsb + (own.left.extreme - box.xMin));
-    const dx = lsb - box.xMin;
-    // The font rounds every point to a whole unit, which moves the right extreme by up to
-    // half a unit; rounding the advance as well could leave the right side a whole unit
-    // off. So the advance is set from the right extreme as the font will have it (phase 7).
-    // That holds when the right extreme is a point of the outline (a node, or a curve's
-    // widest point), which rounding moves. Where it is the place a slanted edge leaves
-    // the zone (the r's cut terminal), the rows found it and it is used as measured.
-    const zoneOf = zones[groupOf(name)].zone, shape = drawnContours(name);
-    const atPoint = Math.abs(zoneExtremes(shape, zoneOf).max - own.right.extreme) < 1e-6;
-    const rounded = atPoint ? zoneExtremes(roundedShape(shape, dx), zoneOf).max : NaN;
-    const fontRight = Number.isFinite(rounded) ? rounded : own.right.extreme + dx;
-    const inZone = own.right.extreme - own.left.extreme;
-    // Never narrower than its own ink in the zone, whatever the rounding did.
-    const advance = Math.max(Math.round(fontRight + R.total), short > -1 ? Math.ceil(inkStart + inZone) : -Infinity, Math.ceil(inZone - 1e-9));
     const parts: PartInstance[] = built.map((p) => ({ ...p, shape: movePart(p.shape, dx) }));
+    shift.set(name, dx);
+    // A component is the other glyph as the font has it (spaced, so moved by its own
+    // shift), placed at a whole-unit offset: the font's points are whole units, and an
+    // offset with a fraction would be rounded twice where the component is decomposed.
+    // The outline is built the same way, so the live font and the UFO agree to the unit.
+    const comps = components.map((c) => ({ ...c, dx: Math.round(c.dx + dx - (get(c.name), shift.get(c.name) ?? 0)), dy: Math.round(c.dy) }));
     const { total: _l, ...left } = L;
     const { total: _r, ...right } = R;
+    const contours = comps.length
+      ? [...parts.flatMap((p) => p.shape.contours), ...comps.flatMap((c) => translate(get(c.name).contours, c.dx, c.dy))]
+      : translate(shape, dx, 0);
     return {
       name,
-      group: groupOf(name),
-      unicode: name.codePointAt(0)!,
+      group,
+      unicode: unicodeOf(name),
+      ...(comps.length ? { components: comps } : {}),
       parts,
-      contours: parts.flatMap((p) => p.shape.contours),
-      lsb,
+      contours,
+      lsb: shape.length ? lsb : 0,
       width,
-      rsb: advance - lsb - width,
+      rsb: advance - (shape.length ? lsb : 0) - width,
       advance,
       partTypes: [...new Set(parts.map((p) => p.type))],
       sides: {
@@ -905,11 +1172,78 @@ export function buildModel(project: Project, cache?: PartCache): Model {
         right: { ...right, measure: moveMeasure(own.right, dx) },
       },
     };
-  });
+  };
+
+  // 4. Anchors (phase 8): where a mark sits on a letter, and the point of a mark that sits there.
+  const built = new Map<string, Letter>();
+  /** How far spacing moved each glyph from where it was drawn. */
+  const shift = new Map<string, number>();
+  const spaced = (d: Drawn): Letter => {
+    const l = space(d);
+    l.anchors = anchorsOf(l, { X: xHeight, C: capHeight, os: font.get('metrics.overshoot') });
+    built.set(d.name, l);
+    return l;
+  };
+  const eager = drawn.map(spaced);
+
+  // 5. Accented letters: the base, and each mark moved so its anchor lands on the base's.
+  //    They keep the base's spacing and sides (so its kerning groups).
+  const accent = (name: string): Letter => {
+    const { base: baseName, marks } = ACCENTED[name];
+    const base = get(baseName);
+    const components: Component[] = [{ name: baseName, dx: 0, dy: 0 }];
+    const parts: PartInstance[] = base.parts.map((p) => ({ ...p, editable: [] }));
+    const contours = [...base.contours];
+    for (const m of marks) {
+      const mk = get(m);
+      const at = mk.anchors!._bottom ? 'bottom' : 'top';
+      const a = base.anchors![at], ma = mk.anchors![at === 'top' ? '_top' : '_bottom'];
+      // Whole units, as every component offset (see step 3).
+      const ddx = Math.round(a.x - ma.x), ddy = Math.round(a.y - ma.y);
+      components.push({ name: m, dx: ddx, dy: ddy });
+      parts.push(...mk.parts.map((p) => ({ ...p, key: `${m}.${p.key}`, shape: movePart(p.shape, ddx, ddy), editable: [] })));
+      contours.push(...translate(mk.contours, ddx, ddy));
+    }
+    const b = bounds(contours);
+    const l: Letter = {
+      name,
+      group: base.group,
+      unicode: unicodeOf(name),
+      components,
+      parts,
+      contours,
+      lsb: base.lsb,
+      width: b.xMax - b.xMin,
+      rsb: base.advance - base.lsb - (b.xMax - b.xMin),
+      advance: base.advance,
+      partTypes: [...new Set(parts.map((p) => p.type))],
+      sides: base.sides,
+    };
+    built.set(name, l);
+    return l;
+  };
+
+  // 6. Every other glyph when first asked for: drawn (with what it is made of), measured,
+  //    spaced and given anchors as in steps 1 to 4, or assembled as in step 5.
+  function get(name: string): Letter {
+    const done = built.get(name);
+    if (done) return done;
+    if (ACCENTED[name]) return accent(name);
+    return spaced(draw(name));
+  }
+  const byName = {} as Record<string, Letter>;
+  for (const name of GLYPHS) Object.defineProperty(byName, name, { enumerable: true, configurable: true, get: () => get(name) });
+  const lists = new Map<string, Letter[]>();
+  const list = (key: string, names: readonly string[]) => () => {
+    let l = lists.get(key);
+    if (!l) lists.set(key, (l = names.map(get)));
+    return l;
+  };
+  const allGlyphs = list('glyphs', GLYPHS);
 
   return {
     metrics: {
-      upm: project.metrics.upm ?? 1000,
+      upm,
       xHeight,
       ascender: font.get('metrics.ascender'),
       descender: font.get('metrics.descender'),
@@ -917,30 +1251,74 @@ export function buildModel(project: Project, cache?: PartCache): Model {
       capHeight,
       figureHeight,
     },
-    letters: glyphs.filter((l) => l.group === 'lower'),
-    caps: glyphs.filter((l) => l.group === 'cap'),
-    figures: glyphs.filter((l) => l.group === 'figure'),
-    glyphs,
-    byName: Object.fromEntries(glyphs.map((l) => [l.name, l])),
-    space: Math.max(0, Math.round(font.get('spacing.wordSpace'))),
+    letters: eager.filter((l) => l.group === 'lower'),
+    caps: eager.filter((l) => l.group === 'cap'),
+    figures: eager.filter((l) => l.group === 'figure'),
+    get symbols() {
+      return list('symbols', SYMBOLS)();
+    },
+    get accented() {
+      return list('accented', ACCENTED_GLYPHS)();
+    },
+    get glyphs() {
+      return allGlyphs();
+    },
+    byName,
+    names: GLYPHS,
+    isBuilt: (name: string) => built.has(name),
+    space: spaceAdvance,
     spacing: { zone, depth, target, counterArea: nCounter, groups: { cap: zones.cap, figure: zones.figure } },
-    limits,
+    get limits() {
+      allGlyphs();
+      return limits;
+    },
+    limitsSoFar: limits,
   };
 }
 
-/** The model as a font source, for the OTF and UFO writers. */
-export function toFontSource(model: Model, names: Partial<FontInfo> | { familyName: string; styleName: string } = FONT_INFO_DEFAULTS): FontSource {
+/**
+ * Anchors of one glyph (phase 8). On a letter: `top`, over the middle of its ink near
+ * the x-height (or the cap height), at that height; `bottom`, under its lowest point, on
+ * the baseline. On a mark: `_top` or `_bottom`, the middle of its ink at the same heights.
+ */
+function anchorsOf(l: Letter, m: { X: number; C: number; os: number }): Record<string, Pt> | undefined {
+  if (!l.contours.length) return undefined;
+  const mk = markOf(l.name);
+  const b = bounds(l.contours);
+  const cx = (b.xMin + b.xMax) / 2;
+  if (mk) return mk.kind === 'cedilla' ? { _bottom: pt(cx, 0) } : { _top: pt(cx, mk.cap ? m.C : m.X) };
+  if (l.group !== 'lower' && l.group !== 'cap') return undefined;
+  const top = l.group === 'cap' ? m.C : m.X;
+  const band = zoneExtremes(l.contours, { bottom: top * 0.55, top: top + m.os + 1 });
+  const low = zoneExtremes(l.contours, { bottom: b.yMin - 1, top: b.yMin + top * 0.06 });
+  return {
+    top: pt(Number.isFinite(band.min) ? (band.min + band.max) / 2 : cx, top),
+    bottom: pt(Number.isFinite(low.min) ? (low.min + low.max) / 2 : cx, 0),
+  };
+}
+
+/**
+ * The model as a font source, for the OTF and UFO writers. Pass the project for its
+ * kerning (phase 8).
+ */
+export function toFontSource(model: Model, names: Partial<FontInfo> | { familyName: string; styleName: string } = FONT_INFO_DEFAULTS, project?: Project): FontSource {
   // Phases 1 to 5 passed { familyName, styleName }; phase 6 passes the project's FontInfo.
   const info: FontInfo = 'familyName' in names
     ? { ...FONT_INFO_DEFAULTS, family: names.familyName, style: names.styleName }
     : { ...FONT_INFO_DEFAULTS, ...names };
   const space: GlyphSource = { name: 'space', unicodes: [0x20], advance: Math.round(model.space), contours: [] };
   const glyphs: GlyphSource[] = (model.glyphs ?? model.letters).map((l) => ({
-    name: glyphName(l.name),
-    unicodes: [l.unicode],
+    name: glyphNameOf(l.name),
+    unicodes: l.unicode === undefined ? [] : [l.unicode],
     advance: Math.round(l.advance),
     contours: l.contours,
+    ...(l.components?.length
+      // An accented letter carries its components' parts for the editor, but has no outline of its own.
+      ? { components: l.components.map((c) => ({ base: glyphNameOf(c.name), dx: c.dx, dy: c.dy })), ownContours: ACCENTED[l.name] ? [] : l.parts.flatMap((p) => p.shape.contours) }
+      : {}),
   }));
+  const kern = project ? ufoKerning(project, model) : undefined;
+  const pairs = project ? kernPairs(project, model).map(([a, b, v]) => [glyphNameOf(a), glyphNameOf(b), v] as [string, string, number]) : [];
   return {
     familyName: info.family,
     styleName: info.style,
@@ -953,5 +1331,7 @@ export function toFontSource(model: Model, names: Partial<FontInfo> | { familyNa
     ascender: Math.round(model.metrics.ascender),
     descender: Math.round(model.metrics.descender),
     glyphs: [notdef, space, ...glyphs],
+    ...(kern ? { kerning: { ...kern, pairs } } : {}),
   };
 }
+

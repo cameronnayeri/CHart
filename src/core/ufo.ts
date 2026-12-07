@@ -66,7 +66,13 @@ export function glif(g: GlyphSource): string {
   let s = `<?xml version="1.0" encoding="UTF-8"?>\n<glyph name="${esc(g.name)}" format="2">\n`;
   s += `  <advance width="${r(g.advance)}"/>\n`;
   for (const u of g.unicodes) s += `  <unicode hex="${u.toString(16).toUpperCase().padStart(4, '0')}"/>\n`;
-  s += '  <outline>\n' + g.contours.map(glifContour).join('') + '  </outline>\n</glyph>\n';
+  // Phase 8: a glyph made of other glyphs keeps them as components (and any contours of its own).
+  const contours = g.components ? g.ownContours ?? [] : g.contours;
+  const components = (g.components ?? []).map((c) => {
+    const dx = r(c.dx), dy = r(c.dy);
+    return `    <component base="${esc(c.base)}"${dx ? ` xOffset="${dx}"` : ''}${dy ? ` yOffset="${dy}"` : ''}/>\n`;
+  }).join('');
+  s += '  <outline>\n' + components + contours.map(glifContour).join('') + '  </outline>\n</glyph>\n';
   return s;
 }
 
@@ -120,5 +126,16 @@ export function writeUfo(src: FontSource): FileMap {
     files[`glyphs/${file}`] = glif(g);
   }
   files['glyphs/contents.plist'] = plist(contents);
+  // Phase 8: kerning groups (the side classes) and pairs. fontmake writes them into a kern feature.
+  if (src.kerning) {
+    const present = new Set(src.glyphs.map((g) => g.name));
+    const groups: Record<string, PlistValue> = {};
+    for (const [name, members] of Object.entries(src.kerning.groups)) {
+      const m = members.filter((x) => present.has(x));
+      if (m.length) groups[name] = m;
+    }
+    files['groups.plist'] = plist(groups);
+    if (Object.keys(src.kerning.kerning).length) files['kerning.plist'] = plist(src.kerning.kerning as Record<string, PlistValue>);
+  }
   return files;
 }
