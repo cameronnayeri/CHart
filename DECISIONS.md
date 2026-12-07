@@ -992,3 +992,127 @@ Renders are in `build/review/`: `phase9-weights-grotesque.png` and `phase9-weigh
 - **Drawn for**: try 8 and 24 and read the proof.
 - **The header** at the width you work at: Release and Variable are short names now.
 - **Phase 5 to 8 lists** are still open.
+
+## Phase 10: the letter editor (7 Dec 2026)
+
+Not a phase of the plan. Cameron asked for a more robust letter editor: each shape of a letter as a layer that can be selected and locked, edges and whole shapes that can be grabbed, Shift-click for several at once, better editing, a sketch layer that does not affect the letter, snapping like Figma's, and letters that can be edited without changing other letters. Before building he chose, from a short list: a drag edits **this letter only** by default; zoom and pan, multi-select and nudge, typed x and y, smooth and corner handles; a sketch layer with a pencil and an eraser; a reference font.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| A drag changes this letter only; a switch spreads it to the shared part | Yes. A plain drag on the n's arch is stored on the n and leaves h, m, r and u as they were. With the switch on Shared the same drag is stored on the arch and all five follow (`tests/app-editor.test.ts`) |
+| Each part is a layer that can be selected, locked and hidden | Yes. The list shows the parts, top one first. A locked part cannot be selected or changed. A hidden part leaves the editor and stays in the letter: the outline and `project.json` are byte for byte the same |
+| A whole shape, an edge, and several things at once | Yes. A click on a shape's black selects the part, on its outline the two nodes of that edge, on a node the node. Shift-click adds and removes, a drag on empty ground is a marquee, Cmd+A takes every point. One drag moves all of it and is one step of undo |
+| A whole shape moves in this letter only, and nothing follows it | Yes. Stored as `letters.n.moves.stem`. The arch stays, no other letter's stem moves, the move survives stem 40 to 200, the Light and Bold inherit it and the three masters stay compatible (`tests/editing.test.ts`) |
+| Arrow keys nudge by 1 and 10; typed x and y place the selection | Yes, to a hundredth of a unit |
+| Zoom at the pointer, pan, fit | Yes. The point under the pointer stays under it. A tap of Space is still the filled view; held with a drag it pans |
+| Smooth handles stay in line; Alt frees one; Shift holds to 45 degrees | Yes. Both handles are one step of undo |
+| Snapping to metric lines and to other points, with guides; Ctrl leaves it off | Yes. A point dragged to within 3 px of the x-height lands on 500 exactly, and a point dragged near another's x lands on that x. With Ctrl, or with Snap off, it lands where the pointer is |
+| A sketch layer that is no part of the font | Yes. Strokes are saved in `editor.json`. With a sketch on the n, `project.json`, every outline and the advance are unchanged, and the exported OTF is the same bytes. Undo takes strokes and font edits back in the order they were made |
+| A reference font behind the letter | Yes. Read from an OTF, TTF or WOFF, copied into the project folder, shown behind the same letter, and back after a reload |
+| Rebuild and redraw inside a frame | A letter-only drag rebuilds faster than the shared drag of phase 9 did (about 12 ms against 17 ms in the cloud workspace, cold). See "Performance" for the one timing test that is at its limit there |
+
+### This letter only is the default (departs from the plan)
+
+The plan, and the editor from phase 4, had a plain drag edit the shared part and Alt-drag edit one letter. Cameron chose the other way round, so:
+
+- The editor bar has a switch, **n only | Shared** (S flips it). It starts on the letter every time the app opens.
+- Alt no longer chooses the scope. It is needed for handles (below), and a hidden modifier was the reason letter-only editing was easy to miss.
+- A double-click still removes a node's edit, now in the scope the switch is set to.
+- The panel's own switch (Edit: all letters / n only) is separate and unchanged: it decides what a typed value changes.
+
+One thing to know: a letter with a shape of its own is spaced on itself (phase 5), and the next letter of its side class is measured for the others. So an edit to the n alone can move the sidebearings of letters that share its sides by a few units, and it changes the n counter the whole font's spacing is tied to. That is the engine doing what it was built to do, and it is on the review list.
+
+### A whole part moved: stored on the letter, in font units
+
+- New in the project file: `letters.<letter>.moves.<part instance>`, `{ dx, dy }` in font units, rounded to a hundredth.
+- It is applied after the letter is put together, so nothing built from the part follows it. Dragging the n's stem leaves the arch where it is. (A node edit is different and unchanged: an arch leaves its stem where the stem's foot is, so it follows that node.)
+- Where a part sits belongs to the letter, as its recipe does, so a whole part moves in this letter only whatever the switch says. The status line and the button's tooltip say so.
+- In font units and not as a share of the part: a move of 20 stays 20 when the x-height or the weight changes. A hand edit to a node still scales with its part, as in phase 4.
+- The Light and Bold inherit a move and can carry their own. Compatibility holds, since a move changes no node list.
+- Accented letters take the move through their base. Their own parts are not selectable: the status line says to edit the base and the mark.
+- Reset letter removes moves with everything else. A double-click on a moved shape puts it back, and so does Backspace with it selected.
+- The file version stays 4. The key is optional, as `nodes` was in phase 4, so older files open unchanged.
+
+### Every dragged point lands where the drag puts it
+
+Parts depend on one another: the arch is placed at its stem's foot and takes the stem's width. When nodes of both are moved together, the arch's nodes are carried by the stem as well as by their own edit. After each move the editor measures, on the rebuilt letter, how far each dragged point is from where it should be and corrects the edit, up to four times. Most drags need no correction and cost nothing extra. On a cut part (c, e, r) the cut decides where an end lands; when a correction does not help, the editor stops asking for the rest of that drag.
+
+### Selection
+
+- Nodes, one handle on its own, and whole parts. An edge is its two nodes.
+- A click on something already selected keeps the selection, so a drag moves all of it; a click without a drag then narrows the selection to what was clicked.
+- A drag on a node of a part that is selected whole moves the part.
+- Nodes that cannot be dragged (hidden nodes, nodes a cut made) are not selectable.
+- Changing letter clears the selection. Escape clears it. Backspace removes the edits of what is selected.
+
+### Handles
+
+- A node whose two handles lie on one line (within 2 degrees) is smooth. Dragging one handle turns the other to stay opposite, at the length it had. Alt lets go of the other for that drag.
+- Shift holds a handle to the nearest 45 degrees from its node, which is how a node is kept an extreme. On a node or a shape, Shift holds the movement to one axis.
+- On a cut part (c, e, r) handles are still not editable, as in phase 4.
+
+### Snapping
+
+- Targets: the metric lines (baseline, x-height, cap height, ascender, descender, the overshoot lines, the figure height where it differs), the x and the y of every node that stays where it is, and the middle of every part that stays. A handle also lines up with its own node, level or upright.
+- Each axis is settled on its own. The nearest target within 6 px wins; a metric line wins a tie.
+- Sidebearing lines are not targets. They follow the ink, so snapping the ink to them would chase itself.
+- The guide is drawn through the points that met, in one colour used for nothing else. This adds a fifth colour (`--guide`) to the four the plan's visual rules allow, because a guide in the selection colour could not be told from an outline.
+- Ctrl or Cmd held during a drag leaves snapping off. Ctrl-click is the context menu on a Mac, so the editor canvas no longer opens one.
+- A point that starts on a line stays on it until it is dragged more than 6 px away, as in Figma. The n's outer and inner apex share an x, so each holds the other at first.
+
+### The view
+
+- Ctrl-scroll or a pinch zooms at the pointer; a plain scroll pans; Space with a drag, or the middle button, pans; + and - zoom about the middle; Fit and Shift+1 fit the letter. The bar shows the zoom, where 100% fits the letter.
+- **Space.** It was the filled view on key down. It is now decided on key up: held with a drag it pans, tapped it is the filled view as before.
+- **The letter's own frame.** Spacing places a letter again after every edit, so in glyph coordinates the whole letter slid under the pointer when a drag changed its left edge. The model now gives each letter its `shift` (how far spacing moved it from where it was drawn), and the editor holds its view, its snapping and the sketch in that frame.
+- The fitted view is worked out when the letter, the window or anything outside the editor changes (a typed value, undo), and kept while the editor's own edits are made, so nothing jumps at the end of a drag.
+- The typed X and Y are in that frame: X from the letter's own origin (the left of its first stem or round), Y from the baseline. For several things they are the lower left of the box around them; W and H are shown and not typed, because size comes from parameters.
+
+### Layers, the sketch and the reference font: `editor.json`
+
+Everything here is a drawing aid and is kept out of the project: `editor.json` beside `project.json` holds each letter's sketch, its locked and hidden parts, the pencil's size and the reference font's settings. Nothing that builds, spaces or exports the font reads it. Save as copies it with the folder.
+
+- **Lock** and **hide** are settings, not steps of undo. A hidden part is hidden in the editor only.
+- **Sketch.** Strokes are in font units in the letter's own frame, so they stay on the letter when the spacing changes. A stroke is simplified as it is stored (a straight drag is two points). The eraser cuts a stroke where it passes, so the two ends stay. The sketch is drawn in the text colour at about half strength, over the letter's grey and under its outline and nodes. One sketch per letter, shared by the three masters. It is not shown in the white, filled or mirrored views.
+- **Undo** covers strokes, rubbing out and Clear. Sketch steps and font steps are taken back in the order they were made in the session. Sketch steps are not saved with the history: after a reload the sketch is there and undo starts from the font's saved history.
+- **Reference font.** Any OTF, TTF or WOFF (not WOFF2, which opentype.js cannot open). A copy goes to `reference/` in the project folder. It is fitted so its x-height matches this font's (or its cap height, or unit for unit: the button cycles), and placed with the left edge of its black on the left edge of the letter's black, so shapes are compared whatever the sidebearings. Drawn as a light fill with a grey outline over the letter's grey. This answers the plan's open question about a reference font.
+
+### A fault from phase 4, found by snapping
+
+A drag's first change makes the undo step and the rest replace it. The first change was counted even when it changed nothing. With snapping, the first move of a drag is often held where it was, so the next move replaced the state before the drag and undo skipped a step. `update` in `main.ts` now counts the first change that changed something. `tests/app-editor.test.ts` covers it (the sideways drag of the apex, which the inner apex holds at first).
+
+### Interface
+
+- **Editor bar** above the editor: Select, Pencil, Eraser (V, P, E); the pencil's Size while a sketch tool is on; n only | Shared (S); Snap (N); X and Y of the selection with its W and H; zoom out, zoom in, the zoom, Fit. It wraps on a narrow window.
+- **Layers** beside the editor: Sketch (hide, clear), Reference (load, hide, the fit, remove, change), then the parts with lock and hide. A row lights its part in the editor.
+- **Keys:** arrows nudge (Shift: 10), Escape lets go, Backspace removes edits, Cmd or Ctrl+A selects every point, V P E, S, N, + and -, Shift+1.
+- Text only, 1 px lines, no icons, as before. A pressed button takes the selection colour.
+- The header says Phase 10.
+
+### Performance
+
+- Rebuild, in the cloud workspace, cold: a letter-only drag 12 ms, a moved part 15 ms, against 17 ms for the shared drag phase 9 already had. The first two change one letter's shape; the third changes five.
+- The editor bar and the layer list touch the page only when what they show changed. A write there on every redraw made the next canvas measure the page again and cost about a millisecond.
+- `tests/app.test.ts`, "redraws everything inside one frame" (budget 16 ms), is at its limit in the cloud workspace and passes or fails from run to run there. Run three times on the phase 9 code and three times on this, on the same machine in the same hour: 19.4, 19.6 and 18.7 ms before, 19.4, 16.2 and 18.2 ms after. The first run of the session, on a quieter machine, passed with the phase 9 code. So the editor is no slower, and the test should be read on the Mac, where phase 9 measured 12.5 ms.
+
+### Phase 1 to 9 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/app-refine.test.ts` (phase 4): two tests gained one line each, a click on the scope switch before the drag, because the default scope changed at the owner's request. "Drags a node of the n arch, and h, m, r and u follow" clicks Shared first; "changes only the m with Alt-drag" clicks n only first (Alt is still held and no longer matters). Every expectation is as it was. The file's header says so.
+- New: `tests/editing.test.ts` (46 tests, the core), `tests/app-editor.test.ts` (10 tests, on screen).
+
+### For review by eye
+
+Renders are in `build/review/phase10-*.png`.
+
+- **How it feels.** Grabbing a point, an edge and a shape; the reach of each (6, 5 and the black); the marquee; whether Shift-click and the layer list do what your hands expect from Figma.
+- **This letter only on the n.** It is the letter the spacing is tied to. Edit it alone and watch the word strip: other letters' sides can move a few units. Say if the n should be an exception.
+- **A moved shape.** Nothing follows it. Say if an arch should follow its stem when the stem is moved whole.
+- **Snapping.** The reach (6 px), what it snaps to, the guide colour, and the stickiness of a point that starts on a line.
+- **The reference font.** Left edges of the black together, fitted by x-height: try it with a font you know. Say if it should be an outline only, or movable.
+- **The sketch.** Grey, half strength, over the letter. The pencil's size is in font units (6 by default): a size near the stem weight sketches a stroke at weight.
+- **The editor's height.** The word strip and the proof leave it about a third of the window. Hiding the proof helps. A key that gives the editor the whole work area would be a small addition.
+- **Phase 5 to 9 lists** are still open.

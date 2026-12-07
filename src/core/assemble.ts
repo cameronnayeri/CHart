@@ -99,6 +99,8 @@ export interface PartInstance {
   edited: Record<string, 'part' | 'letter' | 'both'>;
   /** Edited nodes whose edit was made when the part was more than a quarter larger or smaller. */
   far: string[];
+  /** How far the letter moved the whole part from where its recipe put it (phase 10). */
+  moved?: { dx: number; dy: number };
   /** The part in glyph coordinates. */
   shape: PartShape;
   /** One-line measurements for the status line. */
@@ -134,6 +136,12 @@ export interface Letter {
   parts: PartInstance[];
   /** All contours in glyph coordinates. Parts may overlap. */
   contours: Shape;
+  /**
+   * How far spacing moved the glyph from where it was drawn (phase 10). Taking it off a
+   * point gives the point in the letter's own frame, which stays put while the letter is
+   * edited: the editor's view, its snapping and the sketch layer are held in that frame.
+   */
+  shift: number;
   /** Left sidebearing, width of the black, right sidebearing. */
   lsb: number;
   width: number;
@@ -995,6 +1003,10 @@ export function buildModel(project: Project, given?: PartCache): Model {
       const recipe = SYMBOL_RECIPES[name];
       ({ built, components } = runKit(name, r, project, capSize(r, recipe.size, project.metrics.upm ?? 1000), recipe.draw, cache, lookup));
     }
+    // Phase 10: parts the letter moved as a whole. Applied last, so nothing built from a
+    // part (an arch from its stem, a dot over it) follows the move.
+    const moves = project.letters[name]?.moves;
+    if (moves) built = built.map((p) => (moves[p.key] ? { ...p, moved: moves[p.key], shape: movePart(p.shape, moves[p.key].dx, moves[p.key].dy) } : p));
     for (const p of built) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
     const contours = [
       ...built.flatMap((p) => p.shape.contours),
@@ -1096,7 +1108,7 @@ export function buildModel(project: Project, given?: PartCache): Model {
       // offset still applies to it.
       const ownShape = (l: string) => {
         const d = project.letters[l];
-        return !!d && (Object.keys(d.offsets ?? {}).length > 0 || Object.keys(d.nodes ?? {}).length > 0 || !!d.recipe);
+        return !!d && (Object.keys(d.offsets ?? {}).length > 0 || Object.keys(d.nodes ?? {}).length > 0 || Object.keys(d.moves ?? {}).length > 0 || !!d.recipe);
       };
       // Every glyph that is drawn can be measured on (phase 8: the first member that is
       // drawn, built now if it was not yet, as when every glyph was drawn first).
@@ -1179,6 +1191,7 @@ export function buildModel(project: Project, given?: PartCache): Model {
       ...(comps.length ? { components: comps } : {}),
       parts,
       contours,
+      shift: dx,
       lsb: shape.length ? lsb : 0,
       width,
       rsb: advance - (shape.length ? lsb : 0) - width,
@@ -1229,6 +1242,7 @@ export function buildModel(project: Project, given?: PartCache): Model {
       components,
       parts,
       contours,
+      shift: base.shift,
       lsb: base.lsb,
       width: b.xMax - b.xMin,
       rsb: base.advance - base.lsb - (b.xMax - b.xMin),

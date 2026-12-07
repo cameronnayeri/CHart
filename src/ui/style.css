@@ -9,6 +9,7 @@
   --fill: #e9e9e9;
   --select: #0a5cff;
   --changed: #d14b00;
+  --guide: #d6249f;
   --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --size: 12px;
@@ -24,6 +25,7 @@
     --fill: #262626;
     --select: #5b93ff;
     --changed: #ff8a3d;
+    --guide: #ff6ec7;
     color-scheme: dark;
   }
 }
@@ -36,6 +38,7 @@
   --fill: #262626;
   --select: #5b93ff;
   --changed: #ff8a3d;
+  --guide: #ff6ec7;
   color-scheme: dark;
 }
 
@@ -246,8 +249,156 @@ main {
   width: 100%;
   height: 100%;
   min-height: 0;
+  min-width: 0;
   display: block;
   cursor: crosshair;
+  touch-action: none;
+}
+
+/* ---------- editor bar and layers (phase 10) ---------- */
+
+#edit {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+#editbar {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+#editbar label {
+  color: var(--muted);
+}
+
+#editbar input {
+  width: 52px;
+  font: inherit;
+  font-family: var(--mono);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 2px 4px;
+}
+
+#editbar input:disabled {
+  color: var(--muted);
+}
+
+#sketch-size-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#sketch-size-box[hidden] {
+  display: none;
+}
+
+#sel-size,
+#zoom-label {
+  font-family: var(--mono);
+}
+
+#zoom-label {
+  min-width: 40px;
+  text-align: right;
+}
+
+.seg {
+  display: inline-flex;
+}
+
+.seg button + button {
+  border-left: 0;
+}
+
+.seg button:hover + button {
+  border-left: 0;
+}
+
+button[aria-pressed='true'] {
+  color: var(--select);
+  border-color: var(--select);
+}
+
+.seg button[aria-pressed='true'] + button {
+  box-shadow: -1px 0 0 var(--select);
+}
+
+#edit-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  min-width: 0;
+  min-height: 0;
+}
+
+#layers {
+  border-left: 1px solid var(--line);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.layer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.layer.part {
+  cursor: pointer;
+}
+
+.layer.part:hover .layer-name {
+  color: var(--select);
+}
+
+.layer.selected {
+  box-shadow: inset 2px 0 0 var(--select);
+}
+
+.layer.selected .layer-name {
+  color: var(--select);
+}
+
+.layer.locked .layer-name,
+.layer.hidden-layer .layer-name {
+  color: var(--muted);
+}
+
+.layer.locked {
+  cursor: default;
+}
+
+.layer-name {
+  font-family: var(--mono);
+}
+
+.layer-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+}
+
+.layer-tools button {
+  padding: 0 6px;
 }
 
 #strip {

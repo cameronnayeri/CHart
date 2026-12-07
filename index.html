@@ -9,7 +9,7 @@
   <body>
     <header>
       <span>CHart</span>
-      <span class="muted">Phase 9</span>
+      <span class="muted">Phase 10</span>
       <select id="project" aria-label="Project folder" title="The open project: a folder in projects/. Choose another to open it"></select>
       <button id="save-as" type="button" title="Save the open project as a new folder, with its history and snapshots">Save as</button>
       <input id="save-as-name" type="text" spellcheck="false" autocomplete="off" aria-label="Name of the new project folder" placeholder="Folder name, Enter to save" hidden />
@@ -42,7 +42,44 @@
         <div id="rows"></div>
       </section>
       <section id="work">
-        <canvas id="editor" aria-label="Editor: the selected letter"></canvas>
+        <div id="edit">
+          <div id="editbar" class="head">
+            <span class="seg" role="group" aria-label="Tool">
+              <button id="tool-select" type="button" aria-pressed="true" title="Select: click a point, an edge or a shape, Shift-click to add, drag on empty ground for a marquee. Drag to move, arrow keys to nudge (V)">Select</button>
+              <button id="tool-pencil" type="button" aria-pressed="false" title="Pencil: draw on the sketch layer. The sketch is never part of the letter (P)">Pencil</button>
+              <button id="tool-eraser" type="button" aria-pressed="false" title="Eraser: rub out the sketch (E)">Eraser</button>
+            </span>
+            <span id="sketch-size-box" hidden>
+              <label for="sketch-size">Size</label>
+              <input id="sketch-size" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" title="Thickness of the pencil, in font units" />
+            </span>
+            <span class="seg" role="group" aria-label="What a drag edits">
+              <button id="scope-letter" type="button" aria-pressed="true" title="A drag edits this letter only (S switches)">n only</button>
+              <button id="scope-part" type="button" aria-pressed="false" title="A drag edits the shared part, so every letter using it follows. A whole shape still moves in this letter only (S switches)">Shared</button>
+            </span>
+            <button id="snap" type="button" aria-pressed="true" title="Snapping: what you drag lines up with metric lines, other points and the middles of shapes. Hold Ctrl or Cmd to leave it off for one drag (N)">Snap: on</button>
+            <span class="spacer"></span>
+            <label for="sel-x">X</label>
+            <input id="sel-x" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled title="Where the selection is, from the letter's own origin. Type a number to move it there" />
+            <label for="sel-y">Y</label>
+            <input id="sel-y" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled title="Where the selection is, from the baseline. Type a number to move it there" />
+            <span id="sel-size" class="muted"></span>
+            <span class="seg" role="group" aria-label="Zoom">
+              <button id="zoom-out" type="button" title="Zoom out (-). Ctrl-scroll or pinch zooms at the pointer">-</button>
+              <button id="zoom-in" type="button" title="Zoom in (+). Ctrl-scroll or pinch zooms at the pointer">+</button>
+            </span>
+            <span id="zoom-label" class="muted" title="Zoom, where 100% fits the letter">100%</span>
+            <button id="zoom-fit" type="button" title="Fit the letter again (Shift+1). Scroll or hold Space and drag to pan">Fit</button>
+          </div>
+          <div id="edit-main">
+            <canvas id="editor" aria-label="Editor: the selected letter"></canvas>
+            <aside id="layers" aria-label="Layers">
+              <div class="head"><span>Layers</span></div>
+              <div id="layer-rows"></div>
+              <input id="reference-file" type="file" accept=".otf,.ttf,.woff,font/otf,font/ttf,font/woff" hidden />
+            </aside>
+          </div>
+        </div>
         <div id="strip">
           <div class="strip-head">
             <input id="strip-text" type="text" spellcheck="false" autocomplete="off" aria-label="Word strip text" />

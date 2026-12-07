@@ -8,9 +8,13 @@ import wasmUrl from 'pathkit-wasm/bin/pathkit.wasm?url';
 import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
 import {
-  type Project, countChanges, defaultProject, serializeProject, storeFontInfo, storeBrief, storeLetterOffset, storeNodeDelta, storeSideOffset,
+  type Project, countChanges, defaultProject, serializeProject, storeFontInfo, storeBrief, storeLetterOffset, storeEdits, storeSideOffset,
   resetLetter, storeRecipe, resetPartShape,
 } from '../core/project.ts';
+import {
+  type Aids, type Sketches, clearSketch, defaultAids, readAids, referenceFileName, serializeAids, setLayerFlag, sketchesOf, withSketches,
+} from '../core/aids.ts';
+import { type ReferenceFont, readReference } from '../core/reference.ts';
 import { PRESETS, presetProject } from '../core/presets.ts';
 import { PROJECT_VERSION, migrateProject, readProject } from '../core/migrate.ts';
 import { fontInfoOf, namingProblems } from '../core/naming.ts';
@@ -32,6 +36,8 @@ import { buildOtf, fontFileName } from '../core/otf.ts';
 import { writeUfo } from '../core/ufo.ts';
 import { createPanel } from './panel.ts';
 import { createEditor } from './editor.ts';
+import { createLayers } from './layers.ts';
+import { createEditBar } from './editbar.ts';
 import { createStrip } from './strip.ts';
 import { createLetters } from './letters.ts';
 import { createRhythm } from './rhythm.ts';
@@ -155,12 +161,121 @@ const panel = createPanel($('rows'), {
   begin: () => beginGesture(),
   end: () => endGesture(),
 });
+// ---------- drawing aids (phase 10): sketches, locked and hidden layers, the reference font ----------
+// Kept in editor.json beside project.json. Nothing that builds the font reads them.
+
+let aids: Aids = defaultAids();
+/** The sketches before each step of drawing, and after each one undone: its own undo, in step with the project's. */
+let aidsPast: Sketches[] = [], aidsFuture: Sketches[] = [];
+/** Which history each step of this session went to, so undo takes them back in the order they were made. */
+let undoOrder: ('project' | 'aids')[] = [], redoOrder: ('project' | 'aids')[] = [];
+let reference: ReferenceFont | null = null;
+let referenceProblem = '';
+
+/** The editor, its bar and the layer list: what the aids and the selection show in. */
+function redrawEditor() {
+  editor.draw();
+  layers.refresh();
+  editBar.refresh();
+}
+
+function setAids(next: Aids, step: 'new' | 'same' | 'none') {
+  if (next === aids) return;
+  if (step === 'new') {
+    aidsPast.push(sketchesOf(aids));
+    aidsFuture = [];
+    undoOrder.push('aids');
+    redoOrder = [];
+    // A new step ends what could be redone, in the project's history too.
+    if (history.future.length) history = { ...history, future: [] };
+  }
+  aids = next;
+  scheduleAidsSave();
+  redrawEditor();
+  showHistory();
+}
+
 const editor = createEditor($<HTMLCanvasElement>('editor'), shownState, {
   status: (text) => (statusLeft.textContent = text),
-  edit: (target, delta) => edit(storeNodeDelta(state.shown, target, delta)),
+  edit: (edits) => edit(storeEdits(state.shown, edits)),
   begin: () => beginGesture(),
   end: () => endGesture(),
+  aids: () => aids,
+  setAids,
+  reference: () => reference,
+  changed: () => {
+    layers.refresh();
+    editBar.refresh();
+  },
 });
+const referenceFile = $<HTMLInputElement>('reference-file');
+const layers = createLayers($('layer-rows'), shownState, {
+  aids: () => aids,
+  setFlag: (key, flag, on) => setAids(setLayerFlag(aids, state.selected, key, flag, on), 'none'),
+  selectedParts: () => editor.selectedParts(),
+  select: (key, add) => editor.selectPart(key, add),
+  hover: (key) => editor.hoverLayer(key),
+  showSketch: (on) => setAids({ ...aids, sketch: { ...aids.sketch, show: on } }, 'none'),
+  clearSketch: () => setAids(clearSketch(aids, state.selected), 'new'),
+  loadReference: () => referenceFile.click(),
+  showReference: (on) => aids.reference && setAids({ ...aids, reference: { ...aids.reference, show: on } }, 'none'),
+  fitReference: (fit) => aids.reference && setAids({ ...aids, reference: { ...aids.reference, fit } }, 'none'),
+  removeReference: () => {
+    reference = null;
+    referenceProblem = '';
+    const { reference: _gone, ...rest } = aids;
+    setAids(rest, 'none');
+  },
+  referenceNote: () => {
+    if (!aids.reference) return '';
+    if (referenceProblem) return referenceProblem;
+    if (!reference) return 'reading…';
+    const code = state.model.byName[state.selected]?.unicode;
+    return code !== undefined && reference.glyph(String.fromCodePoint(code)) ? '' : `no ${state.selected} in ${reference.name}`;
+  },
+});
+const editBar = createEditBar(editor, {
+  letter: () => state.selected,
+  sketchSize: () => aids.sketch.size,
+  setSketchSize: (size) => setAids({ ...aids, sketch: { ...aids.sketch, size } }, 'none'),
+});
+
+// A font file chosen to show behind the letter: read here, and a copy kept in the project folder.
+referenceFile.addEventListener('change', async () => {
+  const file = referenceFile.files?.[0];
+  referenceFile.value = '';
+  if (!file) return;
+  try {
+    const bytes = await file.arrayBuffer();
+    const read = readReference(bytes);
+    const path = referenceFileName(file.name);
+    if (serverUp && !readOnly) {
+      const r = await fetch(`/api/files/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: bytes });
+      if (!r.ok) throw new Error('save');
+    }
+    reference = read;
+    referenceProblem = '';
+    setAids({ ...aids, reference: { file: path, name: read.name, show: true, fit: aids.reference?.fit ?? 'x' } }, 'none');
+    setMessage(`Reference: ${read.name}, behind the letter, fitted by ${aids.reference?.fit === 'cap' ? 'cap height' : aids.reference?.fit === 'em' ? 'em' : 'x-height'}`);
+  } catch (e) {
+    setMessage(e instanceof Error && e.message === 'save' ? 'Could not save the reference font in the project folder' : `${file.name} is not a font this can read (OTF, TTF or WOFF)`, true);
+  }
+});
+
+/** Read the reference font the aids name, from the project folder. */
+async function loadReference() {
+  reference = null;
+  referenceProblem = '';
+  if (!aids.reference) return;
+  try {
+    const r = await fetch(`/api/files/${aids.reference.file.split('/').map(encodeURIComponent).join('/')}`);
+    if (!r.ok) throw new Error();
+    reference = readReference(await r.arrayBuffer());
+  } catch {
+    referenceProblem = 'file missing';
+  }
+  redrawEditor();
+}
 function setStripText(text: string) {
   state.text = text;
   remember('strip-text', text);
@@ -190,7 +305,7 @@ $<HTMLButtonElement>('control').addEventListener('click', () => {
 function redraw() {
   const t0 = performance.now();
   panel.refresh(shownState());
-  editor.draw();
+  redrawEditor();
   strip.draw();
   rhythm.draw();
   wordLine.draw();
@@ -238,8 +353,8 @@ function endGesture() {
 const undoButton = $<HTMLButtonElement>('undo');
 const redoButton = $<HTMLButtonElement>('redo');
 function showHistory() {
-  undoButton.disabled = !canUndo(history);
-  redoButton.disabled = !canRedo(history);
+  undoButton.disabled = !canUndo(history) && !aidsPast.length;
+  redoButton.disabled = !canRedo(history) && !aidsFuture.length;
 }
 
 /** The one way anything changes: into the history, then onto the screen. */
@@ -247,17 +362,41 @@ function update(project: Project, save = true) {
   if (flipped) unflip();
   if (project === state.project) return;
   const coalesce = !!gesture && !gesture.first;
-  if (gesture) gesture.first = false;
   const before = history;
   history = push(history, project, coalesce);
   if (history === before) return; // nothing changed
+  // The gesture's first change is the one that made a step. A move that changed nothing
+  // (a drag held where it was by snapping) is not it: were it counted, the next change
+  // would replace the state before the drag, and undo would skip it (found in phase 10).
+  if (gesture) gesture.first = false;
+  if (history.past.length > before.past.length) {
+    // A new step: it is the next to be undone, and nothing is left to redo, sketches included.
+    undoOrder.push('project');
+    redoOrder = [];
+    aidsFuture = [];
+  }
   show(history.present, save);
 }
 
 function stepBack(forward: boolean) {
   if (flipped) unflip();
+  // Steps made in this session are taken back in the order they were made, whether they
+  // changed the font or the sketch. Steps from a saved history are the font's.
+  const kind = (forward ? redoOrder : undoOrder).pop() ?? 'project';
+  if (kind === 'aids') {
+    const to = (forward ? aidsFuture : aidsPast).pop();
+    if (!to) return;
+    (forward ? aidsPast : aidsFuture).push(sketchesOf(aids));
+    (forward ? undoOrder : redoOrder).push('aids');
+    aids = withSketches(aids, to);
+    scheduleAidsSave();
+    redrawEditor();
+    showHistory();
+    return;
+  }
   const next = forward ? redo(history) : undo(history);
   if (next === history) return;
+  (forward ? undoOrder : redoOrder).push('project');
   history = next;
   if (undoReset) forgetReset();
   show(history.present, true);
@@ -617,14 +756,31 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+  const typing = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
+  // The editor's keys (phase 10): arrows nudge the selection, V P E choose a tool, and so on.
+  if (!typing && editor.key(e)) {
+    e.preventDefault();
+    if (el.tagName === 'BUTTON') el.blur();
+    return;
+  }
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'b' || e.key === 'B') {
     e.preventDefault();
     flip();
     return;
   }
-  if (e.code === 'Space') state.view.filled = !state.view.filled;
-  else if (e.key === 'm' || e.key === 'M') state.view.mirror = !state.view.mirror;
+  if (e.code === 'Space') {
+    // Held, Space pans the editor with a drag; tapped, it shows the filled letter. Which
+    // one it was is known when it is let go.
+    e.preventDefault();
+    if (el.tagName === 'BUTTON') el.blur(); // Space must not also press the focused button
+    if (!e.repeat) {
+      spaceArmed = true;
+      editor.holdSpace(true);
+    }
+    return;
+  }
+  if (e.key === 'm' || e.key === 'M') state.view.mirror = !state.view.mirror;
   else if (e.key === 'w' || e.key === 'W') state.view.white = !state.view.white;
   else if (e.key === 'g' || e.key === 'G') state.view.guides = !state.view.guides;
   else if (e.key === 'o' || e.key === 'O') state.view.overlay = !state.view.overlay;
@@ -633,8 +789,24 @@ window.addEventListener('keydown', (e) => {
     remember('rhythm', state.view.rhythm ? '1' : '0');
   } else return;
   e.preventDefault();
-  if (el.tagName === 'BUTTON') el.blur(); // Space must not also press the focused button
+  if (el.tagName === 'BUTTON') el.blur();
   redraw();
+});
+
+let spaceArmed = false;
+window.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space' || !spaceArmed) return;
+  spaceArmed = false;
+  const panned = editor.holdSpace(false);
+  if (panned) return;
+  state.view.filled = !state.view.filled;
+  redraw();
+});
+// Space let go while the window was elsewhere: the pan does not stick.
+window.addEventListener('blur', () => {
+  if (!spaceArmed) return;
+  spaceArmed = false;
+  editor.holdSpace(false);
 });
 
 // ---------- project file ----------
@@ -672,6 +844,30 @@ async function saveNow() {
   }
 }
 
+let aidsTimer: number | undefined;
+
+/** Write editor.json now: the sketches, the locked and hidden layers, the reference font's settings. */
+async function saveAidsNow() {
+  window.clearTimeout(aidsTimer);
+  aidsTimer = undefined;
+  if (!serverUp || readOnly) return;
+  saving++;
+  try {
+    const r = await fetch('/api/files/editor.json', { method: 'PUT', body: serializeAids(aids) });
+    if (!r.ok) throw new Error();
+  } catch {
+    setMessage('Could not save editor.json', true);
+  } finally {
+    saving--;
+  }
+}
+
+function scheduleAidsSave() {
+  if (!serverUp || readOnly) return;
+  window.clearTimeout(aidsTimer);
+  aidsTimer = window.setTimeout(() => void saveAidsNow(), 400);
+}
+
 /** Save project.json and history.json a moment after the last change. */
 function scheduleSave() {
   if (!serverUp || readOnly) return;
@@ -682,12 +878,14 @@ function scheduleSave() {
 /** Wait for every save to finish, the pending one included. */
 async function flushSaves() {
   if (saveTimer !== undefined) await saveNow();
+  if (aidsTimer !== undefined) await saveAidsNow();
   while (saving > 0) await new Promise((ok) => setTimeout(ok, 20));
 }
 
 // A change made just before the tab closes is not lost.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && saveTimer !== undefined) void saveNow();
+  if (document.visibilityState === 'hidden' && aidsTimer !== undefined) void saveAidsNow();
 });
 
 async function loadProject() {
@@ -713,6 +911,13 @@ async function loadProject() {
       const saved = h.ok ? parseHistory(await h.text()) : null;
       history = saved && serializeProject(saved.present) === serializeProject(project) ? saved : createHistory(project);
       show(history.present, false);
+    }
+    // Phase 10: the drawing aids, from their own file.
+    const a = await fetch('/api/files/editor.json');
+    if (a.ok) {
+      aids = readAids(await a.text());
+      redrawEditor();
+      void loadReference();
     }
     await loadSnapshots();
     state.projectName = status.project;
@@ -822,9 +1027,12 @@ Object.assign(window, {
     words: () => wordLine.words(),
     commit: (p: Project) => update(p),
     resolve: (id: string) => createResolver(state.shown).get(id),
-    canUndo: () => canUndo(history),
-    canRedo: () => canRedo(history),
-    savedAll: () => saveTimer === undefined && saving === 0,
+    canUndo: () => canUndo(history) || aidsPast.length > 0,
+    canRedo: () => canRedo(history) || aidsFuture.length > 0,
+    savedAll: () => saveTimer === undefined && aidsTimer === undefined && saving === 0,
+    editor,
+    aids: () => aids,
+    referenceName: () => reference?.name ?? null,
     editorPoint: (key: string, name: string) => editor.pointOf(key, name),
     editorPointAt: (x: number, y: number) => editor.pointAt(x, y),
     /** True once the project folder has been read. */

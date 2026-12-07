@@ -322,7 +322,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     // A letter-only row exists only for a shared side that carries its own offset.
     const own = (side: Side) => !!letter && letter.sides[side].members.length > 1 && letter.sides[side].letterOffset !== 0;
     const offsets = SCHEMA.filter((d) => state.project.letters[state.selected]?.offsets?.[d.id] !== undefined);
-    const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
+    const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, Object.keys(state.project.letters[state.selected]?.moves ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
     const recipe = state.project.letters[state.selected]?.recipe ?? '';
     const filter = state.filter.trim().toLowerCase();
     const key = `${state.master}|${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}|${filter}`;
@@ -447,9 +447,11 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       root.append(box);
       const own = state.project.letters[letter.name];
       const nodeEdits = Object.keys(own?.nodes ?? {}).length;
+      const moves = Object.keys(own?.moves ?? {}).length;
       const about = [
         offsets.length ? `Offsets ${letter.name} carries on top of what it inherits.` : `No offsets. Switch Edit to ${letter.name} only to give ${letter.name} its own values.`,
         nodeEdits ? `${nodeEdits} hand edit${nodeEdits > 1 ? 's' : ''} on ${letter.name} only.` : '',
+        moves ? `${moves} shape${moves > 1 ? 's' : ''} moved in ${letter.name}.` : '',
       ].filter(Boolean).join(' ');
       const title = group(`Letter: ${letter.name}`, about, box);
       // The chosen construction is kept by reset letter, so the button shows only for edits.

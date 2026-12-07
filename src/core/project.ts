@@ -37,6 +37,20 @@ export type NodeTarget =
   | { scope: 'part'; part: PartType; node: string }
   | { scope: 'letter'; letter: string; key: string; node: string };
 
+/**
+ * A whole part moved within one letter (phase 10), in font units on the page. It is
+ * applied after the letter is put together, so no other part follows it.
+ */
+export interface PartMove {
+  dx: number;
+  dy: number;
+}
+
+/** One change a gesture in the editor makes: a hand edit, or a part moved in one letter. */
+export type ShapeEdit =
+  | { kind: 'node'; target: NodeTarget; delta: NodeDelta | undefined }
+  | { kind: 'move'; letter: string; key: string; move: PartMove | undefined };
+
 export interface PartData {
   /** Added to the part's default, for every letter that uses the part. */
   adjust: Record<string, number>;
@@ -51,6 +65,8 @@ export interface LetterData {
   spacing?: { left?: number; right?: number };
   /** Hand edits for this letter only, keyed `<part instance>.<node>`, e.g. `arch2.inner.apex`. */
   nodes?: Record<string, NodeDelta>;
+  /** Whole parts moved in this letter only (phase 10), keyed by part instance, e.g. `stem`. */
+  moves?: Record<string, PartMove>;
 }
 
 export interface Project {
@@ -100,6 +116,11 @@ export function defaultProject(): Project {
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+
+function readMove(d: unknown): PartMove | null {
+  if (!isObj(d) || !isNum(d.dx) || !isNum(d.dy) || (d.dx === 0 && d.dy === 0)) return null;
+  return { dx: d.dx, dy: d.dy };
+}
 
 function readDelta(d: unknown): NodeDelta | null {
   if (!isObj(d) || !isNum(d.dx) || !isNum(d.dy)) return null;
@@ -173,6 +194,14 @@ export function sanitizeProject(raw: unknown): Project {
           if (delta) nodes[name] = delta;
         }
         if (Object.keys(nodes).length) letter.nodes = nodes;
+      }
+      if (isObj(src.moves)) {
+        const moves: Record<string, PartMove> = {};
+        for (const [key, d] of Object.entries(src.moves)) {
+          const move = readMove(d);
+          if (move) moves[key] = move;
+        }
+        if (Object.keys(moves).length) letter.moves = moves;
       }
       if (isObj(src.spacing)) {
         const spacing: { left?: number; right?: number } = {};
@@ -270,7 +299,7 @@ function readOwn(raw: unknown): Record<string, unknown> | undefined {
       }
       if (!isObj(src)) continue;
       const l: Record<string, unknown> = {};
-      for (const key of ['offsets', 'nodes', 'spacing'] as const) {
+      for (const key of ['offsets', 'nodes', 'spacing', 'moves'] as const) {
         const bag = src[key];
         if (bag === null) l[key] = null;
         if (!isObj(bag)) continue;
@@ -279,6 +308,14 @@ function readOwn(raw: unknown): Record<string, unknown> | undefined {
           if (key === 'offsets' && num(v) && hasParam(k)) b[k] = v;
           if (key === 'spacing' && num(v) && (k === 'left' || k === 'right')) b[k] = v;
           if (key === 'nodes' && (v === null || readDelta(v))) b[k] = v === null ? null : readDelta(v);
+          // A master's own move holds only what differs from the Regular's: dx, dy or both.
+          if (key === 'moves' && v === null) b[k] = null;
+          if (key === 'moves' && isObj(v)) {
+            const m: Record<string, number> = {};
+            if (isNum(v.dx)) m.dx = v.dx;
+            if (isNum(v.dy)) m.dy = v.dy;
+            if (Object.keys(m).length) b[k] = m;
+          }
         }
         if (Object.keys(b).length) l[key] = b;
       }
@@ -394,7 +431,7 @@ export function countChanges(p: Project): number {
   let n = 0;
   for (const def of SCHEMA) if (storedValue(p, def.id) !== undefined) n++;
   for (const part of Object.values(p.parts)) n += Object.keys(part?.nodes ?? {}).length;
-  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length + (l.recipe ? 1 : 0);
+  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length + Object.keys(l.moves ?? {}).length + (l.recipe ? 1 : 0);
   n += Object.keys(p.sideClasses ?? {}).length;
   n += Object.keys(p.kerning ?? {}).length;
   // Phase 9: each master's stem, place and own values, the trait rules, the optical size.
@@ -442,13 +479,19 @@ const tidyDelta = (d: NodeDelta): NodeDelta => {
 /** Store or remove a hand edit. A zero delta removes it. */
 export function storeNodeDelta(p: Project, target: NodeTarget, delta: NodeDelta | undefined): Project {
   const next = cloneProject(p);
+  putNodeDelta(next, target, delta);
+  return next;
+}
+
+/** Store or remove a hand edit in a project that may be changed. */
+function putNodeDelta(next: Project, target: NodeTarget, delta: NodeDelta | undefined): void {
   const keep = delta && (Math.abs(delta.dx) > 1e-9 || Math.abs(delta.dy) > 1e-9) ? tidyDelta(delta) : undefined;
   if (target.scope === 'part') {
     const part = (next.parts[target.part] ??= { adjust: {}, nodes: {} });
     if (keep) part.nodes[target.node] = keep;
     else delete part.nodes[target.node];
     if (!Object.keys(part.adjust).length && !Object.keys(part.nodes).length) delete next.parts[target.part];
-    return next;
+    return;
   }
   const data = (next.letters[target.letter] ??= {});
   const nodes = (data.nodes ??= {});
@@ -457,6 +500,38 @@ export function storeNodeDelta(p: Project, target: NodeTarget, delta: NodeDelta 
   else delete nodes[key];
   if (!Object.keys(nodes).length) delete data.nodes;
   if (!Object.keys(data).length) delete next.letters[target.letter];
+}
+
+const tidyMove = (m: PartMove): PartMove => ({ dx: Math.round(m.dx * 100) / 100, dy: Math.round(m.dy * 100) / 100 });
+
+function putPartMove(next: Project, letter: string, key: string, move: PartMove | undefined): void {
+  const keep = move && (Math.abs(move.dx) >= 0.005 || Math.abs(move.dy) >= 0.005) ? tidyMove(move) : undefined;
+  const data = (next.letters[letter] ??= {});
+  const moves = (data.moves ??= {});
+  if (keep) moves[key] = keep;
+  else delete moves[key];
+  if (!Object.keys(moves).length) delete data.moves;
+  if (!Object.keys(data).length) delete next.letters[letter];
+}
+
+/**
+ * Move a whole part within one letter (phase 10), or put it back. The move is in font
+ * units and belongs to the letter: where a part sits is the letter's, as its recipe is.
+ */
+export function storePartMove(p: Project, letter: string, key: string, move: PartMove | undefined): Project {
+  const next = cloneProject(p);
+  putPartMove(next, letter, key, move);
+  return next;
+}
+
+/** Everything one gesture changed, stored together: several nodes, several parts (phase 10). */
+export function storeEdits(p: Project, edits: ShapeEdit[]): Project {
+  if (!edits.length) return p;
+  const next = cloneProject(p);
+  for (const e of edits) {
+    if (e.kind === 'node') putNodeDelta(next, e.target, e.delta);
+    else putPartMove(next, e.letter, e.key, e.move);
+  }
   return next;
 }
 

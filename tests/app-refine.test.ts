@@ -1,7 +1,12 @@
-// Phase 4 on screen: dragging nodes and handles, Alt for one letter, undo and redo
+// Phase 4 on screen: dragging nodes and handles, in the shared part or in one letter, undo and redo
 // (Done when: undoing 200 steps returns a byte-identical project), snapshots with the
 // A/B flip, the mirror view and the status-line measurements. Runs only where
 // Playwright is installed (see tests/helpers.ts).
+//
+// Phase 10 changed how the scope of a drag is chosen, at the owner's request: a drag
+// edits this letter only unless the editor's switch is set to Shared, and Alt no longer
+// chooses the scope (it now frees a handle from its partner). The checks below are the
+// phase 4 checks; what changed is that each sets the switch before it drags.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -74,6 +79,7 @@ describe.skipIf(!pw)('hand refinement in a browser', () => {
 
   it('drags a node of the n arch, and h, m, r and u follow in the same frame', async () => {
     const before = await cells();
+    await page.click('#scope-part'); // phase 10: the shared part is no longer the default
     const p = await point('arch', 'outer.apex');
     await drag(p, 30, -10);
     const after = await cells();
@@ -103,6 +109,7 @@ describe.skipIf(!pw)('hand refinement in a browser', () => {
 
   it('changes only the m with Alt-drag', async () => {
     await page.click('[data-letter="m"]');
+    await page.click('#scope-letter'); // phase 10: the switch chooses the scope; Alt is held as before and no longer matters
     const before = await cells();
     const p = await point('arch2', 'inner.apex');
     await drag(p, 0, 12, true);

@@ -312,7 +312,7 @@ The app is one screen with five regions, text labels only, and a light and a dar
 
 ### Interaction rules
 
-- A plain drag edits the part, so every letter using it follows. Alt-drag edits this letter only.
+- A drag edits this letter only. With the editor's switch on Shared it edits the part, so every letter using it follows. (Changed in phase 10: the plan first had a plain drag edit the part and Alt-drag edit one letter.)
 - Number fields accept typing, arrow keys (1 unit, or 10 with Shift) and drag-to-scrub.
 - Undo and redo cover every change, with no limit, and persist with the project.
 - A snapshot names the current state. One key flips between the current state and a snapshot for A/B comparison.
@@ -433,6 +433,7 @@ The first version is complete at the end of phase 6: a full lowercase, hand-refi
 | 7. Uppercase and figures | Cap metrics, cap parts and recipes for A to Z, figures 0 to 9, a cap-to-lowercase weight relation, spacing zones for caps | A to Z and 0 to 9 exist in both presets and proof evenly beside the lowercase |
 | 8. Punctuation, accents, kerning | Punctuation from dot, stem and hook parts. Accents as components on anchors. Kerning with side classes as groups, edited in the word strip, exported as a kern feature | Basic Latin and Western European accents are covered. Kerning works in the exported font |
 | 9. Masters and variable font | A second master storing its own values and deltas. Interpolation. A rule per trait for how it changes with weight (consistent or exaggerated). Weight and optical-size macros. Designspace export and a variable TTF through fontmake | A Light to Bold variable font exports and interpolates without kinks. Each trait's weight rule can be switched and the difference is visible |
+| 10. The letter editor (added after phase 9, at the owner's request) | Parts as layers that can be selected, locked and hidden. Points, edges and whole shapes selected and moved, one or several. This letter only by default, with a switch for the shared part. Zoom and pan, nudging, typed x and y, smooth handles, snapping with guides. A sketch layer and a reference font, kept outside the project | A plain drag changes one letter and the switch spreads it. A locked layer cannot be changed and a hidden one stays in the font. A dragged point lands exactly on a line it snaps to. A sketch changes no outline, spacing or exported byte |
 
 ### Running this with Claude Code
 
@@ -460,7 +461,7 @@ The largest risk is that generated letters look generic, which is what limited P
 ### Open questions
 
 - [ ] Which operating system is the main machine? It decides how fontmake is installed in phase 0.
-- [ ] Should the editor show a reference font behind the letter for comparison? It is a small addition to phase 4.
+- [x] Should the editor show a reference font behind the letter for comparison? Yes: built in phase 10, from any font file.
 - [ ] Double-storey or single-storey a as the default in each preset?
 - [ ] Do you have Glyphs available to test the UFO hand-off, or should Fontra be the test target?
 - [ ] Geometric sans was not selected as a target. Should a geometric preset be added after phase 6?
