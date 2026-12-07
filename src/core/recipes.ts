@@ -7,8 +7,10 @@
 //   round      the o; `clip` cuts it open for c and e
 //   crossbar   across a round (e), on a stem at the x-height (f, t)
 //   bowl       a half round joined to a stem (b and, mirrored, d q a g)
-//   hook       a curl leaving a stem at its top or bottom, ending in a cut terminal;
-//              `reach: 'bowl'` spans the bowl below it (the double-storey a)
+//   hook       a stroke turning off a stem at its top or bottom, ending in a cut terminal;
+//              `reach: 'bowl'` spans the bowl below it (the double-storey a), `'tail'` is
+//              the g's: under the whole bowl, deeper, and turned further up at its end;
+//              `'foot'` is the t's, a little shorter than the bar above it
 //   dot        over a stem (i, j)
 //   spine      the s
 //   diagonals  the straight strokes of v w x y z k
@@ -31,7 +33,7 @@ export type Step =
   | { key: string; part: 'crossbar'; across: string }
   | { key: string; part: 'crossbar'; on: string }
   | { key: string; part: 'bowl'; on: string; small?: boolean }
-  | { key: string; part: 'hook'; at: 'top' | 'bottom'; line: Line; reach?: 'bowl' }
+  | { key: string; part: 'hook'; at: 'top' | 'bottom'; line: Line; reach?: 'bowl' | 'tail' | 'foot' }
   | { key: string; part: 'dot'; over: string }
   | { key: string; part: 'spine' }
   | { key: string; part: 'diagonals'; shape: 'v' | 'w' | 'x' | 'y' | 'z' | 'k' };
@@ -72,11 +74,11 @@ export const RECIPES: Record<string, Recipe> = {
     transform: 'mirror',
   },
   f: { steps: [{ key: 'hook', part: 'hook', at: 'top', line: 'ascender' }, { key: 'stem', part: 'stem', top: { hook: 'hook' }, bottom: 'baseline' }, { key: 'bar', part: 'crossbar', on: 'stem' }] },
-  t: { steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'baseline' }, { key: 'stem', part: 'stem', top: 'ascender', bottom: { hook: 'hook' } }, { key: 'bar', part: 'crossbar', on: 'stem' }] },
+  t: { steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'baseline', reach: 'foot' }, { key: 'stem', part: 'stem', top: 'ascender', bottom: { hook: 'hook' } }, { key: 'bar', part: 'crossbar', on: 'stem' }] },
   // 6. Complex
   a: { steps: [stem(), { key: 'bowl', part: 'bowl', on: 'stem' }], transform: 'mirror' },
   g: {
-    steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'descender' }, { key: 'stem', part: 'stem', top: 'xHeight', bottom: { hook: 'hook' } }, { key: 'bowl', part: 'bowl', on: 'stem' }],
+    steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'descender', reach: 'tail' }, { key: 'stem', part: 'stem', top: 'xHeight', bottom: { hook: 'hook' } }, { key: 'bowl', part: 'bowl', on: 'stem' }],
     transform: 'mirror',
   },
   s: { steps: [{ key: 'spine', part: 'spine' }] },
@@ -102,7 +104,7 @@ export const ALTERNATES: Record<string, { names: string[]; labels: string[]; rec
     names: ['plain', 'tailed'], labels: ['plain', 'tailed'],
     recipes: {
       plain: RECIPES.l,
-      tailed: { steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'baseline' }, { key: 'stem', part: 'stem', top: 'ascender', bottom: { hook: 'hook' } }] },
+      tailed: { steps: [{ key: 'hook', part: 'hook', at: 'bottom', line: 'baseline', reach: 'foot' }, { key: 'stem', part: 'stem', top: 'ascender', bottom: { hook: 'hook' } }] },
     },
   },
   t: {

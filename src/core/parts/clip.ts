@@ -375,12 +375,12 @@ export function roundE(input: RoundEInput): PartShape {
 }
 
 export interface ArchRInput extends ArchInput {
-  /** 0 to 1: how far down the shoulder the arm runs before it is cut. */
+  /** 0 to 1: how far along the arm runs before it is cut, from above the counter's top to the shoulder. */
   reach: number;
   terminalAngle: number;
 }
 
-/** The r's arm: the arch, cut on its way down the shoulder. */
+/** The r's arm: the arch, cut on its way to the shoulder. */
 export function archR(input: ArchRInput): PartShape {
   return cutR(arch(input), input.reach, input.terminalAngle);
 }
@@ -397,13 +397,19 @@ export function cutR(shape: PartShape, reachIn0: number, terminalAngle: number):
   const reachIn = finite(input.reach, 0.3);
   const reach = clamp(reachIn, 0.02, 0.98);
   if (reach !== reachIn) note(`terminal reach held at ${reach === 0.02 ? 'the apex' : 'the shoulder'}`);
-  // Reach runs from the top of the counter (0) down to the shoulder (1). Measured on the
-  // inner edge, so a level cut always finds both edges.
-  const yTop = Math.min(iApex.at.y, oApex.at.y), yBottom = Math.max(iShoulder.at.y, oShoulder.at.y);
-  const y = yTop - reach * (yTop - yBottom);
-  const to = inner01(solve((t) => at(oShoulder, oApex, t).y - y) ?? 1 - reach);
+  // Reach runs along the arm, from above the top of the counter (0) to where the shoulder
+  // turns down (1). The cut goes straight down at terminal angle 0, the level-or-upright
+  // cut of a grotesque on a stroke that runs sideways, and turns square across the stroke
+  // as the angle rises to 45 degrees.
+  const xLo = Math.max(iApex.at.x, oApex.at.x), xHi = Math.min(iShoulder.at.x, oShoulder.at.x);
+  const x = xLo + reach * Math.max(xHi - xLo, 0);
+  const to = inner01(solve((t) => at(oShoulder, oApex, t).x - x) ?? 1 - reach);
   const o = at(oShoulder, oApex, to);
-  const a = rad(finite(input.terminalAngle, 0));
+  // The way the stroke runs at the cut, as an angle below level.
+  const ahead = at(oShoulder, oApex, Math.max(to - 0.01, 0)), behind = at(oShoulder, oApex, Math.min(to + 0.01, 1));
+  const run = Math.atan2(Math.max(behind.y - ahead.y, 0), Math.max(ahead.x - behind.x, 1e-9));
+  const turn = clamp(finite(input.terminalAngle, 0) / 45, -0.5, 1) * run;
+  const a = -Math.PI / 2 - turn;
   let ti = lineHit(iApex, iShoulder, o, pt(Math.cos(a), Math.sin(a)));
   if (ti === null || ti <= 0.01 || ti >= 0.99) {
     // Held: end the inner edge at the matching point of its own curve.

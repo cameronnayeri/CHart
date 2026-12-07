@@ -78,9 +78,11 @@ print(json.dumps(out))`;
       expect(u.advance, g.name).toBe(g.advance);
       expect(u.unicodes, g.name).toEqual(g.unicodes);
       // Every point where the letter has it, rounded to whole units as the UFO stores them.
+      // (A coordinate just under zero rounds to -0 in JavaScript; a font has only 0.)
+      const R = (n: number) => Math.round(n) + 0;
       const want = g.contours.map((c) => c.segs.flatMap((s) => s.kind === 'line'
-        ? [[Math.round(s.to.x), Math.round(s.to.y), 'line']]
-        : [[Math.round(s.c1.x), Math.round(s.c1.y), null], [Math.round(s.c2.x), Math.round(s.c2.y), null], [Math.round(s.to.x), Math.round(s.to.y), 'curve']]));
+        ? [[R(s.to.x), R(s.to.y), 'line']]
+        : [[R(s.c1.x), R(s.c1.y), null], [R(s.c2.x), R(s.c2.y), null], [R(s.to.x), R(s.to.y), 'curve']]));
       expect(u.contours, g.name).toEqual(want);
     }
   });

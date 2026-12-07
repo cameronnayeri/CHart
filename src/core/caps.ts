@@ -1,7 +1,7 @@
 // Capitals and figures (PLAN.md, phase 7): recipes for A to Z and 0 to 9.
 //
-// They are built from the same parts as the lowercase (stem, crossbar, round, bowl,
-// hook, diagonal, spine, arch), so traits, part adjustments and hand edits on a part
+// They are built from the same parts as the lowercase (stem, crossbar, round, hook,
+// diagonal, spine), so traits, part adjustments and hand edits on a part
 // reach them too. What differs is size: each takes its height from the cap height or
 // the figure height, its stems from the lowercase stem times the cap weight ratio, and
 // its width from the H counter (capitals) or the 0 counter (figures).
@@ -72,18 +72,19 @@ export interface Kit {
    * the stroke instead of at the terminal angle (a cut inside a figure, which no reader
    * sees as a terminal); `mirror` turns the opening to the left. Returns the outer box,
    * and the terminal points when cut. `dry` measures the round without placing it.
+   * `upright` draws it without the stress angle or the weight bias.
    */
-  round(key: string, o: { x: number; y?: number; height: number; counter: number; cut?: [number, number]; square?: [boolean, boolean]; mirror?: boolean; overshoot?: number; dry?: boolean }): Box & { ends: { x: number; y: number }[] };
+  round(key: string, o: { x: number; y?: number; height: number; counter: number; cut?: [number, number]; square?: [boolean, boolean]; mirror?: boolean; overshoot?: number; dry?: boolean; upright?: boolean }): Box & { ends: { x: number; y: number }[] };
   /**
-   * A bowl (the b's) joined to a stem whose left edge is at x, from y up `height`. It
-   * leaves the stem as close to its ends as the thin stroke allows, which squares the
-   * corners of D, P, B and R; `join` adds to that.
+   * A capital's bowl on a stem whose left edge is at x, from y up `height`: two level
+   * strokes off the stem (parts `<key>Top` and `<key>Bottom`) and half a round between
+   * their ends. `counter` is the white from the stem to the inside of the curve.
    */
-  bowl(key: string, o: { x: number; y: number; height: number; counter: number; join?: number; overshoot?: number }): Box;
+  bowl(key: string, o: { x: number; y: number; height: number; counter: number }): Box;
   /** The bottom of a U: the lower half of a turned O, spanning x to x + width, its bottom at the overshoot and its ends at the depth. The box's top is the lower corner of its ends, where a stem stands on it. */
   cup(key: string, o: { x: number; width: number; depth: number }): Box;
-  /** A hook on a stem whose left edge is at x, at a line, curling right. Returns where the stem meets it. */
-  hook(key: string, o: { x: number; line: number; at: 'top' | 'bottom'; reach: number; depth: number }): { join: number };
+  /** A hook on a stem (of `weight`, the stem weight unless given) whose left edge is at x, at a line, turning right. Returns where the stem meets it. */
+  hook(key: string, o: { x: number; line: number; at: 'top' | 'bottom'; reach: number; depth: number; weight?: number }): { join: number };
   /** The s spine at this height. */
   spine(key: string, o: { x: number; height: number; counter: number }): Box;
 }
@@ -164,7 +165,6 @@ export const CAP_RECIPES: Record<string, CapRecipe> = {
   D: (k) => {
     const { W, H } = k.s;
     k.stem('stem', 0);
-    // No overshoot: the bowl's top and bottom run on from the stem's square corners.
     k.bowl('bowl', { x: 0, y: 0, height: H, counter: W * 1.04 });
   },
   P: (k) => {
@@ -227,7 +227,7 @@ export const CAP_RECIPES: Record<string, CapRecipe> = {
     const f = 0.4;
     const lx = xb + (xt - xb) * f, ly = yj + (H - yj) * f;
     const hl = k.half((h) => width - h - lx, ly, D);
-    k.diag('leg', width - hl, 0, lx, ly, D, D);
+    k.diag('leg', width - hl, 0, lx, ly, D, D * Math.min(1, (ha * (fit + (1 - fit) * f)) / hl));
   },
   // 5. Diagonals
   A: (k) => {
@@ -379,8 +379,9 @@ export const FIGURE_RECIPES: Record<string, CapRecipe> = {
     const hl = H * 0.6;
     const bowl = k.round('round', { x: 0, height: hl, counter: W * 1.02, cut: [48, aperture], square: [true, false], mirror: true });
     // The stem stands on the bowl's upper end and runs to the top; the bar runs right from it.
-    const left = Math.min(...bowl.ends.filter((e) => e.y > hl * 0.3).map((e) => e.x));
-    const bottom = Math.min(...bowl.ends.filter((e) => e.y > hl * 0.3).map((e) => e.y));
+    const upper = [...bowl.ends].sort((a, b) => b.y - a.y).slice(0, 2);
+    const left = Math.min(...upper.map((e) => e.x));
+    const bottom = Math.min(...upper.map((e) => e.y));
     k.stem('stem', left, bottom, H, S);
     k.bar('top', left + S / 2, left + W * 0.9, H - T / 2);
   },
@@ -388,7 +389,8 @@ export const FIGURE_RECIPES: Record<string, CapRecipe> = {
     const { W, H, side } = k.s;
     const h6 = H * 0.62;
     k.round('round', { x: 0, height: h6, counter: W * 0.98 });
-    const hk = k.hook('hook', { x: 0, line: H, at: 'top', reach: W * 0.86, depth: H * 0.36 });
+    // The hook is as heavy as the round's side it runs down into.
+    const hk = k.hook('hook', { x: 0, line: H, at: 'top', reach: W * 0.86, depth: H * 0.36, weight: side });
     k.stem('stem', 0, h6 / 2, hk.join, side);
   },
   7: (k) => {

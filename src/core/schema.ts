@@ -184,12 +184,13 @@ export const SCHEMA: ParamDef[] = [
   },
   {
     id: 'traits.terminalAngle', group: 'Traits', label: 'Terminal angle', unit: 'degrees',
-    help: 'Angle of the cut where an open stroke ends (c, e, r). 0 is level, as in a grotesque. On c and e, the same angle as the aperture (aperture × 90) cuts square across the stroke, as in a humanist.',
-    default: 0, soft: [-20, 80], step: 1, defaultView: true,
+    help: 'Angle of the cut where an open stroke ends (c, e, s, r, and the hooks of f, j, t, g). 0 is level on c, e and s and upright on r and the hooks, as in a grotesque, which needs a closed aperture to look right. The same angle as the aperture (aperture × 90, the default) cuts square across the stroke.',
+    default: (v) => v('traits.aperture') * 90, formula: 'Aperture × 90',
+    soft: [-20, 80], step: 1, defaultView: true,
   },
   {
     id: 'traits.terminalReach', group: 'Traits', label: 'Terminal reach', unit: 'ratio',
-    help: 'How far a stroke runs before it is cut. On the r: 0 ends the arm level with the top of the counter, 1 at the shoulder.',
+    help: 'How far a stroke runs before it is cut. On the r: 0 ends the arm over the top of the counter, 1 where the shoulder turns down. On a hook: how far the stroke turns past level before it ends.',
     default: 0.3, soft: [0.05, 0.7], step: 0.01, defaultView: false,
   },
 
@@ -255,8 +256,8 @@ export const SCHEMA: ParamDef[] = [
 
   {
     id: 'crossbar.reach', group: 'Part', part: 'crossbar', label: 'Reach', unit: 'units',
-    help: 'How far the bar of f and t runs right of the stem. It runs a little under half as far to the left.',
-    default: (v) => v('proportion.counterWidth') * 0.55, formula: 'Counter width × 0.55',
+    help: 'How far the bar of f and t runs right of the stem. It runs a little over half as far to the left.',
+    default: (v) => v('proportion.counterWidth') * 0.45, formula: 'Counter width × 0.45',
     soft: [60, 400], step: 1, defaultView: false,
   },
 

@@ -1,20 +1,30 @@
-// Hook: a stroke that leaves the end of a stem and curls sideways to a cut terminal.
+// Hook: a stroke that leaves the end of a stem and turns sideways to a cut terminal.
 // Designed on the j, inherited by f, t, g, the double-storey a and the tailed l.
 //
-// Drawn in its own frame as it sits on top of a stem, curling right (the f's hook):
+// Drawn in its own frame as it sits on top of a stem, turning right (the f's hook):
 //
 //                 apex
-//            .-----------.
-//          /    .-----.    \        the outer edge leaves the stem's left edge at the
-//         |   /         \   |       bottom of the frame (y = 0) and rounds over to the
-//         |  |           |__|       terminal; the inner edge leaves the stem's right
-//   join  |  |  stem         \      edge lower down, at the inner join, so the corner
-//   (0,0) |  |                      inside the hook is round too.
+//            .-------------.__       the outer edge leaves the stem's left edge at the
+//          /    .----------.__|      bottom of the frame (y = 0), rounds over the apex
+//         |   /                      and runs on, turning a little past level, to the
+//         |  |                       terminal. The inner edge leaves the stem's right
+//   join  |  |  stem                 edge lower down, at the inner join, so the corner
+//   (0,0) |  |                       inside the hook is round too.
 //
 // The frame's top line (y = depth) is the line the hook sits on (ascender, x-height,
 // baseline or descender), and assemble.ts flips it for hooks at the bottom of a stem.
 // The stem's own end is placed at the outer join, so the stem's square corner is
 // always inside the hook.
+//
+// The stroke is the stem's weight where it leaves the stem and the thin weight over the
+// apex, and stays close to that to the terminal. Terminal reach sets how far past level
+// the stroke turns before it ends (0.3 is 27 degrees). The cut is upright at terminal
+// angle 0 (level once the stroke has turned more than half way down), and square across
+// the stroke from 45 degrees.
+//
+// Phase 5 drew the hook as a curl that came back down to a level cut. At the reach of an
+// f or a t that left a cramped inner curve and a heavy, flat-cut end (DECISIONS.md, the
+// review after phase 7).
 //
 // Node names are the r's (an arch cut with a terminal), so editing, frames and the
 // overlay treat both alike. The tails are hidden inside the stem.
@@ -37,9 +47,9 @@ export interface HookInput {
   tension: number;
   /** The inner corner's height, as a share of the depth. */
   join: number;
-  /** Where the terminal is cut: 0 level with the inside of the apex, 1 level with the outer join. */
+  /** How far past level the stroke turns before it is cut: 0 not at all, 1 a quarter turn, back down to the outer join's height. */
   terminalReach: number;
-  /** Tilt of the cut. 0 is level; positive lowers the inner end, so the cut faces out and away from the line. */
+  /** The cut: 0 upright (level once the stroke has turned more than 45 degrees), 45 and over square across the stroke. */
   terminalAngle: number;
 }
 
@@ -77,10 +87,8 @@ export function hook(input: HookInput): PartShape {
   note(Hin !== input.thin || H !== Hin, 'stroke at the apex held inside the depth');
   const yAi = yA - H;
 
-  // The terminal: its width across is between the apex stroke and the stem.
-  const w = Math.max((S + H) / 2, MIN);
   const Rin = finite(input.reach, 160);
-  const R0 = Math.max(Rin, w + MIN * 2);
+  const R0 = Math.max(Rin, H + MIN * 2);
   note(R0 !== Rin, 'reach held so the terminal clears the stem');
   const kappa = tensionToKappa(clamp(finite(input.tension, 0.15), 0, 1));
   const v = (from: number, to: number) => from + kappa * (to - from);
@@ -90,63 +98,93 @@ export function hook(input: HookInput): PartShape {
   note(joinIn !== input.join, 'join held between 0.05 and 2 of the depth');
   const yji = Math.min(yAi - Math.max(joinIn * D, MIN), -1);
 
-  // The cut: level with the inside of the apex at 0, with the outer join at 1.
+  // How far past level the stroke turns, and the cut.
   const reachIn = finite(input.terminalReach, 0.3);
-  const yTop = yAi - MIN;
-  const yT0 = clamp(yAi - reachIn * yAi, Math.min(1, yAi / 2), yTop);
-  note(Math.abs(yT0 - (yAi - reachIn * yAi)) > 1e-9, 'terminal held between the outer join and the inside of the apex');
-  const angle = clamp(finite(input.terminalAngle, 0), -45, 45);
-  const tilt = -Math.tan(rad(angle)) * w;
+  const turn0 = clamp(reachIn, 0.06, 1);
+  note(turn0 !== reachIn, 'terminal reach held between 0.06 and 1');
+  const angle = clamp(finite(input.terminalAngle, 0), -22, 90);
 
-  const draw = (R: number, yT: number) => {
-    const xT = S + R, xTi = xT - w;
-    // Apexes a little before the middle of each curve, so the curl turns over the stem.
-    // Held so the outer curve stays above the inner one: it must clear the inside of the
-    // apex where the inner edge leaves the stem (an ellipse through the outer join and
-    // apex is high enough there when ax ≤ S / (1 - sqrt(1 - q²))), and the outer apex is
-    // never further left of the inner one than the stroke is thick.
+  const draw = (R: number, turn: number, square: boolean) => {
+    const phi = rad(turn * 90);
+    const xT = S + R;
+    // Apexes: the inner one over the white beside the stem, the outer one about half way
+    // along the hook and never right of the inner one. The outer curve must clear the
+    // inside of the apex where the inner edge leaves the stem (an ellipse through the
+    // outer join and apex is high enough there when ax <= S / (1 - sqrt(1 - q * q))).
     const q = Math.min((yAi + MIN) / yA, 0.999);
     const cap = (S / (1 - Math.sqrt(1 - q * q))) * 0.85;
-    const axi = Math.max(S + MIN, Math.min(S + (xTi - S) * 0.45, cap));
-    const ax = clamp(xT * 0.45, axi - H, Math.max(axi, cap));
-    const yTi = clamp(yT + tilt, Math.max(yji + MIN, yT - w), yTop);
+    const axi = Math.max(S + MIN, Math.min(S + R * 0.32, xT - H * 0.6));
+    const ax = Math.max(Math.min(xT * 0.5, axi, cap), MIN);
+    // The outer edge after the apex: part of an ellipse as tall as the hook, so a full
+    // quarter turn would bring it back to the outer join's height.
+    const room = (xT - ax) / Math.max(Math.cos(phi) * Math.tan(phi / 2), 1e-6);
+    const b2 = Math.min(yA, room * 0.8);
+    const yT = yA - b2 * (1 - Math.cos(phi));
+    const To = pt(xT, yT);
+    // The stroke at the terminal: the thin weight, heavier the further it has turned down.
+    const w = H + (S - H) * Math.sin(phi) ** 2;
+    // The cut, as a direction from the outer end to the inner end.
+    const across = -Math.PI / 2 - phi;
+    const flat = phi <= Math.PI / 4 ? -Math.PI / 2 : -Math.PI;
+    // A level cut needs the stroke to have come down well clear of the inside of the
+    // apex. Until it has, the cut is square across the stroke: its usual shape there,
+    // not a hold.
+    const level = phi <= Math.PI / 4 || yA - yT > H * 1.6;
+    const share = square || !level ? 1 : clamp(angle / 45, -0.5, 1);
+    const cut = flat + share * (across - flat);
+    const len = w / Math.max(Math.cos(cut - across), 0.5);
+    const Ti = pt(To.x + Math.cos(cut) * len, To.y + Math.sin(cut) * len);
+    // Each edge after its apex is one curve: level at the apex, running the way the stroke
+    // runs at the terminal. Its handles lie along those two lines, toward where they meet.
+    const k2 = clamp(((4 / 3) * Math.tan(phi / 4)) / Math.tan(phi / 2) * (kappa / 0.5523), 0.3, 0.95);
+    const dir = pt(Math.cos(phi), -Math.sin(phi));
+    const arc = (apexX: number, apexY: number, end: Pt) => {
+      // Where the level line through the apex meets the line through the end.
+      const meet = clamp(end.x - (apexY - end.y) / Math.tan(phi), apexX + 0.5, Math.max(end.x - 0.5, apexX + 0.5));
+      const run = Math.hypot(end.x - meet, apexY - end.y);
+      return { out: pt(apexX + k2 * (meet - apexX), apexY), into: pt(end.x - dir.x * k2 * run, Math.min(end.y + -dir.y * k2 * run, apexY)), fits: end.x - (apexY - end.y) / Math.tan(phi) >= apexX };
+    };
+    const oArc = arc(ax, yA, To), iArc = arc(axi, yAi, Ti);
     // Contour order is the r's: terminal, apex, join on the outer edge, then back along the inner.
     const outer: PNode[] = [
-      { name: ARCH_R_NODES[0], at: pt(xT, yT), out: pt(xT, v(yT, yA)) },
-      { name: ARCH_R_NODES[1], at: pt(ax, yA), in: pt(v(ax, xT), yA), out: pt(v(ax, 0), yA) },
+      { name: ARCH_R_NODES[0], at: To, out: oArc.into },
+      { name: ARCH_R_NODES[1], at: pt(ax, yA), in: oArc.out, out: pt(v(ax, 0), yA) },
       { name: ARCH_R_NODES[2], at: pt(0, 0), in: pt(0, v(0, yA)) },
       { name: ARCH_R_NODES[3], at: pt(S / 2, 0), hidden: true },
     ];
     const inner: PNode[] = [
       { name: ARCH_R_NODES[4], at: pt(S / 2, yji), hidden: true },
       { name: ARCH_R_NODES[5], at: pt(S, yji), out: pt(S, v(yji, yAi)) },
-      { name: ARCH_R_NODES[6], at: pt(axi, yAi), in: pt(v(axi, S), yAi), out: pt(v(axi, xTi), yAi) },
-      { name: ARCH_R_NODES[7], at: pt(xTi, yTi), in: pt(xTi, v(yTi, yAi)) },
+      { name: ARCH_R_NODES[6], at: pt(axi, yAi), in: pt(v(axi, S), yAi), out: iArc.out },
+      { name: ARCH_R_NODES[7], at: Ti, in: iArc.into },
     ];
-    const held = axi < S + (xTi - S) * 0.45 - 1e-9 || ax !== xT * 0.45;
-    return { outer, inner, held, tiltHeld: Math.abs(yTi - (yT + tilt)) > 1e-9 };
+    const whole = Ti.x > axi + 0.5 && Ti.y < yAi - 0.5 && oArc.fits && iArc.fits;
+    return { outer, inner, whole };
   };
 
   /** The stroke keeps a minimum thickness and the outline does not cross itself. */
   const sound = (d: ReturnType<typeof draw>) => {
+    if (!d.whole) return false;
     const o = sampleNodes(d.outer.slice(0, 3), false, 16), i = sampleNodes(d.inner.slice(1), false, 16);
     if (thickness(o, i) < 1.5) return false;
     const ring = [...o, ...i, o[0]];
     return !crossesItself(ring);
   };
 
-  // Far outside any design a flat curl can pinch: the terminal is raised, then the reach
-  // shortened, until the stroke is whole.
-  let R = R0, yT = yT0;
-  let d = draw(R, yT);
-  for (let step = 0; step < 40 && !sound(d); step++) {
-    if (step % 2 === 0) yT = yT + (yTop - yT) * 0.5;
-    else R = Math.max(w + MIN * 2, R * 0.85);
-    d = draw(R, yT);
-    note(true, 'curl shortened to keep the stroke whole');
+  // Far outside any design the asked shape cannot be drawn whole: the cut goes square
+  // across the stroke, then the turn is eased toward level and the reach lengthened.
+  let R = R0, turn = turn0;
+  let d = draw(R, turn, false);
+  if (!sound(d)) {
+    d = draw(R, turn, true);
+    note(true, 'terminal angle held square across the stroke');
   }
-  note(d.held, 'apex held so the curl stays whole');
-  note(d.tiltHeld, 'terminal angle held inside the stroke');
+  for (let step = 0; step < 60 && !sound(d); step++) {
+    if (step % 2 === 0) turn = Math.max(turn * 0.75, 0.04);
+    else R = R * 1.15 + MIN;
+    d = draw(R, turn, true);
+    note(true, 'hook eased to keep the stroke whole');
+  }
   const { outer, inner } = d;
   return {
     type: 'hook',

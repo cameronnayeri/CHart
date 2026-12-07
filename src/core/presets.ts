@@ -55,10 +55,6 @@ export const PRESETS: Preset[] = [
       'traits.joinDepth': 0.16,
       'traits.joinThinning': 0.5,
       'traits.aperture': 0.52,
-      // Tilted toward square across the stroke. Fully square on the c and e would be
-      // aperture × 90, but the hooks of f j t g cannot take a cut steeper than about 22
-      // degrees, and the angle is shared (DECISIONS.md, phase 5).
-      'traits.terminalAngle': 20,
       'traits.terminalReach': 0.4,
       'arch.apexShift': 0.16,
       'arch.shoulder': 0.46,
@@ -83,7 +79,6 @@ export const PRESETS: Preset[] = [
       'traits.joinDepth': 0.3,
       'traits.joinThinning': 0.3,
       'traits.aperture': 0.34,
-      'traits.terminalAngle': 0,
       'arch.apexShift': 0,
       'arch.shoulder': 0.5,
       'bowl.apexShift': 0,
@@ -95,8 +90,7 @@ export const PRESETS: Preset[] = [
 /**
  * The plan's starting offsets, sized from the preset's own values so they scale with it:
  * m arches narrower than the n, the r narrower still, the u slightly narrower, the c
- * narrower than the o, and the t's stem shorter than the ascender; and the g's tail longer
- * than the j's hook. The other conventions
+ * narrower than the o, and the t's stem shorter than the ascender. The other conventions
  * on the plan's list are default formulas already (bowls narrower than the o, overshoot,
  * thinner horizontals, e bar above the middle, dot wider than the stem).
  */
@@ -111,8 +105,6 @@ export function withStartingOffsets(p: Project): Project {
     ['u', 'arch.width', -0.03 * counter],
     ['c', 'round.width', -0.06 * o],
     ['t', 'metrics.ascender', -0.3 * ascender],
-    // Not on the plan's list: the g's tail runs on under its bowl, further than a j's hook.
-    ['g', 'hook.reach', 0.4 * counter],
   ];
   let next = p;
   for (const [letter, id, v] of offsets) next = storeLetterOffset(next, letter, id, Math.round(v));

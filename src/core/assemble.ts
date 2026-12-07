@@ -308,6 +308,12 @@ function diagonalSet(shape: 'v' | 'w' | 'x' | 'y' | 'z' | 'k', r: Resolver, stem
   const vo = Math.max(0, r.get('diagonal.vertexOvershoot'));
   /** Half the level width of a stroke of weight w running dx across and dy up. */
   const half = (dx: number, dy: number, w: number) => w / Math.max(dy / Math.hypot(dx, dy), 0.17) / 2;
+  /** The same when the run depends on the answer (a stroke placed by its corners): solved by iterating. */
+  const solveHalf = (dx: (h: number) => number, dy: number, w: number) => {
+    let h = half(dx(w / 2), dy, w);
+    for (let i = 0; i < 24; i++) h = half(dx(h), dy, w);
+    return h;
+  };
   const stroke = (key: string, x0: number, y0: number, x1: number, y1: number, wb = Dw, wt = Dw) =>
     ({ key, type: 'diagonal' as const, input: { x0, y0, x1, y1, weightBottom: wb, weightTop: wt } });
   /** A stroke from a bottom point to the top whose outer top corner sits on x = edge. */
@@ -343,20 +349,31 @@ function diagonalSet(shape: 'v' | 'w' | 'x' | 'y' | 'z' | 'k', r: Resolver, stem
     }
     case 'z': {
       const Wz = W * 0.86, bar = r.get('weight.stem') * r.get('weight.contrast') * r.get('crossbar.weight');
-      const h = half(Wz, X - bar, Dw);
+      // The diagonal runs from the inside of one bar to the inside of the other, its outer
+      // corners on the bars' ends, so the outline turns the corner without a step.
+      const h = solveHalf((h) => Wz - 2 * h, X - 2 * bar, Dw);
       return [
         { key: 'top', type: 'crossbar', input: { x0: 0, x1: Wz, y: X - bar / 2, weight: bar } },
         { key: 'bottom', type: 'crossbar', input: { x0: 0, x1: Wz, y: bar / 2, weight: bar } },
-        stroke('diagonal', h, bar / 2, Wz - h, X - bar / 2),
+        stroke('diagonal', h, bar, Wz - h, X - bar),
       ];
     }
     case 'k': {
       const Wk = stemRight + W * 0.72, yj = X * 0.34;
-      const arm = toEdge('arm', stemRight, yj, Wk, 1, Dw, Dw);
-      const ax = arm.input.x1, f = 0.42;
-      const legTop = { x: stemRight + (ax - stemRight) * f, y: yj + (X - yj) * f };
-      const hl = half(Math.abs(Wk - legTop.x), legTop.y, Dw);
-      return [arm, stroke('leg', Wk - hl, 0, legTop.x, legTop.y)];
+      // The arm's level foot sits inside the stem, its right corner on the stem's right
+      // edge. Where the slanted arm is wider across than the stem, it narrows to the
+      // stem's width at its foot, so no corner shows on either side of the stem.
+      const fitOf = (h: number) => Math.min(1, Math.max(stemRight - 2, 2) / (2 * h));
+      const ha = solveHalf((h) => Wk - h - (stemRight - h * fitOf(h)), X - yj, Dw);
+      const fit = fitOf(ha);
+      const xb = stemRight - ha * fit, xt = Wk - ha;
+      // The leg leaves the middle of the arm and lands at the right.
+      const f = 0.42;
+      const legTop = { x: xb + (xt - xb) * f, y: yj + (X - yj) * f };
+      const hl = solveHalf((h) => Wk - h - legTop.x, legTop.y, Dw);
+      // Its top end is no wider across than the arm there, so it stays inside the arm.
+      const armHalf = ha * (fit + (1 - fit) * f);
+      return [stroke('arm', xb, yj, xt, X, Dw * fit, Dw), stroke('leg', Wk - hl, 0, legTop.x, legTop.y, Dw, Dw * Math.min(1, armHalf / hl))];
     }
   }
 }
@@ -450,11 +467,11 @@ function build(letter: string, r: Resolver, project: Project, cache?: PartCache)
         const eye = o[0].at.y; // where the round was cut, under the bar
         input = { x0: left + side / 2, x1: right - side / 2, y: Math.min(eye + weight / 2, iTop - weight / 2 - 1), weight };
       } else {
-        // On a stem, its top at the x-height: a little under half the reach to the left, which
+        // On a stem, its top at the x-height: a little over half the reach to the left, which
         // keeps the white beside the bar inside the spacing depth (DECISIONS.md, phase 5).
         const n = placed.get(step.on)!.shape.edges[0].nodes;
         const reach = r.get('crossbar.reach');
-        input = { x0: n[0].at.x - reach * 0.45, x1: n[1].at.x + reach, y: X - weight / 2, weight };
+        input = { x0: n[0].at.x - reach * 0.55, x1: n[1].at.x + reach, y: X - weight / 2, weight };
       }
       const e = edit(generate('crossbar', input, cache));
       push(step.key, 'crossbar', e.shape, { ...input }, e);
@@ -482,7 +499,19 @@ function build(letter: string, r: Resolver, project: Project, cache?: PartCache)
       const input = hookInput(r, stemWeight);
       // Over a bowl (the double-storey a) the curl spans the bowl: its terminal ends above
       // the bowl's round side.
-      if (step.reach === 'bowl') input.reach = r.get('bowl.width') + stemWeight * r.get('weight.curveWeight') - stemWeight * 0.5;
+      const bowlSpan = r.get('bowl.width') + stemWeight * r.get('weight.curveWeight');
+      if (step.reach === 'bowl') input.reach = bowlSpan - stemWeight * 0.5;
+      if (step.reach === 'tail') {
+        // The g's tail: under the bowl to within a twentieth of its far side, however long
+        // the other hooks are (a longer Reach still lengthens it), starting higher up the
+        // stem so the turn is larger, and turned further up at its end, as a bowl's
+        // bottom would be.
+        input.reach = bowlSpan * 0.95 + (input.reach - r.get('proportion.counterWidth') * 0.5);
+        input.depth = Math.min(input.depth * 1.4, Math.max(-lines.descender * 0.8, input.depth));
+        input.terminalReach = input.terminalReach + 0.35;
+      }
+      // The t's foot stops short of the end of the bar above it.
+      if (step.reach === 'foot') input.reach *= 0.8;
       const e = edit(generate('hook', input, cache));
       let shape = e.shape;
       const d = input.depth, line = lines[step.line];
@@ -616,7 +645,7 @@ function buildShaped(letter: string, r: Resolver, project: Project, cache?: Part
     round(key, o) {
       const input: PartInputs['round'] = {
         xHeight: o.height, overshoot: o.overshoot ?? s.os, counter: o.counter, side: s.side, thin: s.thin,
-        tension: tension + r.get('round.tensionOffset'), agreement, stress, bias: r.get('traits.bias'),
+        tension: tension + r.get('round.tensionOffset'), agreement, stress: o.upright ? 0 : stress, bias: o.upright ? 0 : r.get('traits.bias'),
       };
       const e = edit(generate('round', input, cache), 'round', key);
       let shape = e.shape, inputs: Record<string, number> = { ...input };
@@ -660,26 +689,26 @@ function buildShaped(letter: string, r: Resolver, project: Project, cache?: Part
       return { ...boxOf(shape), ends };
     },
     bowl(key, o) {
-      const input: PartInputs['bowl'] = {
-        xHeight: o.height, overshoot: o.overshoot ?? 0, stem: s.S, counter: o.counter, side: s.side, thin: s.thin,
-        // Leaves the stem as close to its ends as the thin stroke allows (the bowl generator
-        // holds a join above the counter's top).
-        apexShift: r.get('bowl.apexShift'), tension, agreement, stress,
-        // No thinning at the joins: the outer edge leaves from the stem's corner, as a D's does.
-        topJoin: (1.35 * s.thin) / Math.max(o.height, 1) + (o.join ?? 0), bottomJoin: (1.35 * s.thin) / Math.max(o.height, 1) + (o.join ?? 0), joinThinning: 0,
-      };
-      const e = edit(generate('bowl', input, cache), 'bowl', key);
-      const shape = movePart(e.shape, o.x, o.y);
-      push(key, 'bowl', shape, { ...input }, e);
-      // A capital's bowl leaves its stem square, along the cap height and the baseline
-      // (or the bar): the arch's join, sunk below the stem's corner, would leave a notch
-      // there. A bar from inside the stem to the bowl's top and bottom fills it.
-      const at = (n: string) => shape.edges.flatMap((ed) => ed.nodes).find((x) => x.name === n)!.at;
-      for (const [end, outer, inner] of [['Top', at('outer.top'), at('inner.top')], ['Bottom', at('outer.bottom'), at('inner.bottom')]] as const) {
-        const x1 = Math.min(outer.x, inner.x);
-        if (x1 > o.x + s.S) kit.bar(key + end, o.x + s.S / 2, x1, (outer.y + inner.y) / 2, Math.abs(outer.y - inner.y));
+      // A capital's bowl: two level strokes off the stem and half a round between their
+      // ends. The counter is square where it meets the stem, as on a D, unlike the
+      // lowercase bowl, whose strokes grow out of the stem as arches.
+      const cw = Math.max(o.counter, 8), innerH = Math.max(o.height - 2 * s.thin, 4);
+      // How much of the counter's width the curve takes: more when curves are round
+      // (low tension), and never much more than a half circle of the counter's height.
+      const rx = Math.max(Math.min(innerH * 0.62, cw * clamp01(0.8 - 0.6 * tension)), 2);
+      // Upright (no stress angle), so its thin strokes end level where the bars take over.
+      const half = { y: o.y, height: o.height, counter: 2 * rx, cut: [88, 88] as [number, number], square: [true, true] as [boolean, boolean], mirror: true, overshoot: 0, upright: true };
+      // Placed by its right side: the counter ends the counter's width from the stem.
+      const probe = kit.round(key, { ...half, x: 0, dry: true });
+      const curve = kit.round(key, { ...half, x: o.x + s.S + cw + s.side - (probe.x1 - probe.x0) });
+      const mid = o.y + o.height / 2;
+      for (const [end, upper] of [['Top', true], ['Bottom', false]] as const) {
+        const ends = curve.ends.filter((e) => (e.y > mid) === upper);
+        const x1 = Math.max(...ends.map((e) => e.x)) + 1;
+        const edge = upper ? o.y + o.height : o.y, inside = upper ? Math.min(...ends.map((e) => e.y)) : Math.max(...ends.map((e) => e.y));
+        kit.bar(key + end, o.x + s.S / 2, Math.max(x1, o.x + s.S + 1), (edge + inside) / 2, Math.max(Math.abs(edge - inside), 2));
       }
-      return boxOf(shape);
+      return { x0: o.x, x1: curve.x1, y0: o.y, y1: o.y + o.height };
     },
     cup(key, o) {
       // An O turned a quarter and cut square through its middle: what hangs below is the
@@ -708,7 +737,7 @@ function buildShaped(letter: string, r: Resolver, project: Project, cache?: Part
     },
     hook(key, o) {
       const input: PartInputs['hook'] = {
-        depth: o.depth, overshoot: s.os, stem: s.S, reach: o.reach, thin: s.thin, tension, join: r.get('hook.join'),
+        depth: o.depth, overshoot: s.os, stem: o.weight ?? s.S, reach: o.reach, thin: s.thin, tension, join: r.get('hook.join'),
         terminalReach: r.get('traits.terminalReach'), terminalAngle,
       };
       const e = edit(generate('hook', input, cache), 'hook', key);
@@ -847,7 +876,12 @@ export function buildModel(project: Project, cache?: PartCache): Model {
     // The font rounds every point to a whole unit, which moves the right extreme by up to
     // half a unit; rounding the advance as well could leave the right side a whole unit
     // off. So the advance is set from the right extreme as the font will have it (phase 7).
-    const rounded = zoneExtremes(roundedShape(drawnContours(name), dx), zones[groupOf(name)].zone).max;
+    // That holds when the right extreme is a point of the outline (a node, or a curve's
+    // widest point), which rounding moves. Where it is the place a slanted edge leaves
+    // the zone (the r's cut terminal), the rows found it and it is used as measured.
+    const zoneOf = zones[groupOf(name)].zone, shape = drawnContours(name);
+    const atPoint = Math.abs(zoneExtremes(shape, zoneOf).max - own.right.extreme) < 1e-6;
+    const rounded = atPoint ? zoneExtremes(roundedShape(shape, dx), zoneOf).max : NaN;
     const fontRight = Number.isFinite(rounded) ? rounded : own.right.extreme + dx;
     const inZone = own.right.extreme - own.left.extreme;
     // Never narrower than its own ink in the zone, whatever the rounding did.

@@ -58,7 +58,8 @@ describe('golden outlines', () => {
     expect(defaultProject().letters).toEqual({});
     for (const p of PRESETS) {
       const letters = presetProject(p.id).letters;
-      expect(Object.keys(letters).sort(), p.id).toEqual(['c', 'g', 'm', 'r', 't', 'u']);
+      // The g's longer tail was a starting offset until the review after phase 7; its recipe draws it now.
+      expect(Object.keys(letters).sort(), p.id).toEqual(['c', 'm', 'r', 't', 'u']);
       expect(letters.m.offsets!['arch.width'], p.id).toBeLessThan(0);
       expect(letters.r.offsets!['arch.width'], p.id).toBeLessThan(letters.m.offsets!['arch.width']);
       expect(letters.t.offsets!['metrics.ascender'], p.id).toBeLessThan(0);

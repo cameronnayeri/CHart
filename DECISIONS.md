@@ -768,3 +768,64 @@ Renders are in `build/review/`: `phase7-caps-<preset>.png` (A to Z, 0 to 9 and w
 - **Drag a node on a capital** in the editor: the parts are shared, so dragging an H stem node edits the stem part everywhere, as on the lowercase. The U's cup is the one part that cannot be dragged.
 - **Spacing of the heaviest lowercase**: the nnoonoon gaps at stem 170 to 190 moved closer to the tolerance (see Spacing above).
 - **Phase 5 and 6 lists** are still open.
+
+## Review after phase 7: g s t z, B D P R S, c r k (6 Dec 2026)
+
+Cameron called out these letters after phase 7: g, s, t, z and B, D, P, R, S as problems, and c, r, k as having odd bits. His notes while I worked: the s's top and bottom curves stop much too short; the g's tail does not come left enough and is too small; the t is the least bad but heavy on the right. This pass redraws them. `build/review/review-before-after.png` shows before and after in the blank font and each preset, and `build/review/review-set-<preset>.png` the full sets as they are now.
+
+### What was wrong, and what changed
+
+| Letter | What was wrong | What changed |
+| --- | --- | --- |
+| z | The diagonal ran from the middle of one bar to the middle of the other, so each bar stuck out past it in a step | The diagonal runs from the inside of one bar to the inside of the other, its corners on the bars' ends (as the capital Z already did) |
+| k | The arm's level foot was centred on the stem's edge, so half of it showed as a shelf beside the stem | The foot sits inside the stem. Where the slanted arm is wider across than the stem, it narrows to the stem's width at the foot. The leg's top is never wider than the arm it leaves. Same on K |
+| B D P R | The bowl was the lowercase bowl: two arches growing out of the stem, so each counter pinched to a wedge at the stem | A capital's bowl is now two level strokes off the stem and half a round between their ends. The counter is square where it meets the stem. How much of the counter's width the curve takes follows the tension: more for round curves (geometric), less for squarish ones (grotesque) |
+| s S | The spine was two quarter curves meeting at a slanted node: a long straight diagonal between two tight turns. The arcs were cut at the c's aperture, which is too open for an s | Each edge of the spine is one curve from the side of the upper bowl to the side of the lower bowl, upright at both ends, so there is no straight run and no corner. The stroke through it is even: the bowl sides are 0.94 of the side weight and the spine's middle 1.04. The s is half as open as the c, so its arcs come most of the way round before they are cut |
+| g | The tail was the j's hook: short, and curled into a blob | The tail runs under the bowl to within a twentieth of its far side, leaves the stem 1.4 times higher up so the turn is larger, and turns up further at its end. This is in the g's recipe now, so the blank font has it too, and the presets' starting offset for the g is gone |
+| t | The bar ran 154 units right of the stem and 69 left, and the foot reached nearly as far right as the bar | The bar runs 126 right and 69 left (crossbar reach is counter width × 0.45, was 0.55, with 0.55 of it to the left, was 0.45). The foot is four fifths of the hook's reach, so it stops short of the bar's end. The f's bar changes with it |
+| f t j g, J 2 6 9 | The hook curled back down to a level cut. At the reach of an f or a t that left a tiny inner curve and a heavy flat end | The hook is redrawn (below) |
+| r | The arm was cut level while heading down the shoulder, leaving a flat underside and a point | The arm is cut before the shoulder turns down. At terminal angle 0 the cut is upright, turning square across the stroke by 45 degrees |
+| c, and e s | In the blank and geometric fonts, a level cut on a stroke that is still running sideways left sharp beaks | The terminal angle's default is now aperture × 90: square across the stroke. See below |
+
+### The hook, redrawn
+
+`src/core/parts/hook.ts` keeps its inputs and its node names, so the panel, hand edits and the overlay are unchanged. The shape is new:
+
+- The outer edge leaves the stem, rounds over the apex (about half way along the hook), and runs on, turning a little past level, to the terminal. The inner edge does the same inside it.
+- The stroke is the stem's weight where it leaves the stem and the thin weight over the apex, and stays near the thin weight to the end.
+- **Terminal reach** now means how far past level the stroke turns before it ends: 0.3 is 27 degrees. On the r it means how far along the arm runs.
+- **Terminal angle**: 0 cuts the hook upright, as on a grotesque f or t; from 45 degrees the cut is square across the stroke. Once the stroke has turned more than 45 degrees (the g's tail) a 0 cut is level instead, and when the stroke has not come down far enough for a level cut, the cut is square. That last case is the shape, not a hold.
+- The old limit, that hooks could not take a cut steeper than about 22 degrees, is gone. The humanist preset no longer holds its terminal angle at 20 to suit them.
+
+### Terminal angle: the default is square across the stroke
+
+The default was 0, a level cut. A level cut only looks right with a closed aperture, as on a grotesque, where the stroke is nearly upright when it is cut. At the blank font's aperture of 0.4 it left beaks on c, e and s. The default is now aperture × 90, which is square across the stroke on c and e. The grotesque preset still sets 0, with its closed aperture. The humanist and geometric presets no longer set an angle and take the default.
+
+### Spacing: a fault from phase 7, found by the tests
+
+Phase 7 set each advance from the right edge "as the font rounds it", read from the outline's rounded points. The r's new cut is slanted, so its right edge inside the spacing zone is the place a slanted line leaves the zone, not a point of the outline. The reading missed it and every gap after an r came out 8 to 14 units tight. The pair tests caught it. The rounded reading is now used only when the right edge is a point of the outline, and the measured edge otherwise.
+
+### Tests
+
+New: `tests/shapes.test.ts` holds each fix in place with what a machine can check, in the blank font and each preset: the z's and Z's diagonal ends on its bars' corners; the k's and K's arm foot is inside the stem and the leg's top inside the arm; every counter of B, D, P, R meets the stem square; the s's and S's stroke stays between 0.85 and 1.15 of the side weight through the spine and its arcs come round; the hooks of f, t, j, g are an even stroke; the g's tail reaches under the bowl and turns up; the t's bar is balanced and its foot stops short; and the terminal angle's default and its meaning at 0 and at 45. 42 of its 55 checks fail on the shapes as they were at the end of phase 7.
+
+Changed, none loosened:
+
+- `tests/golden/*.json` and `tests/golden/*-caps.json`: rewritten. Every letter in the lists above changed shape, and others moved by a unit or two as their neighbours' spacing classes moved.
+- `tests/golden.test.ts`: the presets' starting offsets no longer include the g (its recipe draws the longer tail).
+- `tests/release.test.ts`: a coordinate just under zero rounds to -0 in JavaScript, and the check compared it with the UFO's 0 as unequal. It now compares them as the same number.
+
+The part property tests (every input swept far past its range, 6000 random combinations each) pass for the new hook and spine. Far outside any design, both check that their stroke is whole and ease the shape until it is.
+
+A full rebuild of all 62 glyphs takes 9.9 ms. Every pair of lowercase letters, capitals and figures is within the 1.5-unit gap tolerance in the blank font and each preset.
+
+### For review by eye
+
+- **The sheet**: `build/review/review-before-after.png`, and the full sets in `review-set-<preset>.png`.
+- **s and S**: whether the arcs now come round far enough, and whether the spine's slant (about 21 degrees) is right. Both are constants in `spine.ts` (`S_APERTURE`, `SLANT`) and could become parameters.
+- **g**: the tail's size and how far it turns up. Hook reach, depth and terminal reach still move it, as letter offsets on the g.
+- **t**: the bar's balance and the foot's length.
+- **r**: the arm is cut earlier than before, so it is shorter. Terminal reach lengthens it.
+- **B D P R**: how long the straight strokes are before the curve starts.
+- **Still not settled**: the figures 1, 2, 4 and 7, and the double-storey a's top, which uses the new hook and is plainer than it should be.
+- **Your two ideas** (drawing the defaults yourself, or starting from an existing open font) are both open: see the reply in the session.
