@@ -19,7 +19,7 @@ npm run setup:fontmake   # creates .venv with fontmake, for release builds and f
 npm run dev
 ```
 
-Open http://127.0.0.1:5173.
+Open http://127.0.0.1:5173. On a Mac, double-clicking `Launch CHart.command` in the project folder does both.
 
 | Region | Shows | You do |
 | --- | --- | --- |
