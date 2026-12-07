@@ -42,3 +42,12 @@ export function flipPartY(shape: PartShape, axis: number): PartShape {
   const flipped = mapPart(shape, (p) => pt(p.x, 2 * axis - p.y));
   return { ...flipped, contours: flipped.contours.map(reverse) };
 }
+
+/**
+ * The part turned a quarter clockwise about the origin: (x, y) becomes (y, -x). A quarter
+ * turn keeps horizontal and vertical handles horizontal and vertical, so nodes stay at
+ * extremes, and keeps the direction of every contour. Used for the bottom of the U.
+ */
+export function turnPart(shape: PartShape): PartShape {
+  return mapPart(shape, (p) => pt(p.y, -p.x));
+}

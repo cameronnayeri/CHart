@@ -9,9 +9,9 @@ import { type Pt, type Shape, bounds, pt } from './geometry.ts';
 import type { PartType } from './schema.ts';
 import type { Project } from './project.ts';
 import { type Resolver, createResolver } from './resolve.ts';
-import { GENERATORS, NODE_NAMES, contoursOf, cutC, cutE, cutR, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
+import { GENERATORS, NODE_NAMES, contoursOf, cutC, cutE, cutR, cutRoundAt, type PartInputs, type PartShape, type PNode } from './parts/index.ts';
 import type { NodeDelta } from './project.ts';
-import { flipPartY, mirrorPart, movePart, rotatePart } from './transform.ts';
+import { flipPartY, mirrorPart, movePart, rotatePart, turnPart } from './transform.ts';
 import { type Line, LETTERS, recipeOf, stepsOf } from './recipes.ts';
 import {
   type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf, zoneExtremes,
@@ -19,7 +19,15 @@ import {
 import { type FontSource, type GlyphSource, notdef } from './font.ts';
 import { type FontInfo, FONT_INFO_DEFAULTS } from './naming.ts';
 
-export { LETTERS };
+import { type Box, type CapSize, type Kit, CAPS, CAP_RECIPES, FIGURES, FIGURE_RECIPES, glyphName } from './caps.ts';
+
+export { LETTERS, CAPS, FIGURES };
+
+/** Which set a glyph belongs to: its spacing zone and target follow from it. */
+export type GlyphGroup = 'lower' | 'cap' | 'figure';
+export const groupOf = (name: string): GlyphGroup => (/^[A-Z]$/.test(name) ? 'cap' : /^[0-9]$/.test(name) ? 'figure' : 'lower');
+/** Every glyph drawn, in build order: lowercase, capitals, figures. */
+export const GLYPHS: readonly string[] = [...LETTERS, ...CAPS, ...FIGURES];
 
 export interface PartInstance {
   /** Unique within the letter, e.g. `stem`, `arch`, `arch2`. */
@@ -63,6 +71,8 @@ export interface SideInfo {
 
 export interface Letter {
   name: string;
+  /** Lowercase, capital or figure (phase 7): decides the spacing zone. */
+  group: GlyphGroup;
   unicode: number;
   parts: PartInstance[];
   /** All contours in glyph coordinates. Parts may overlap. */
@@ -85,12 +95,19 @@ export interface SpacingInfo {
   target: number;
   /** Area of the n counter, between the stems from the baseline to the x-height. */
   counterArea: number;
+  /** Zone and target of the capitals and of the figures (phase 7). The fields above are the lowercase's. */
+  groups: Record<'cap' | 'figure', { zone: Zone; target: number }>;
 }
 
 export interface Model {
-  metrics: { upm: number; xHeight: number; ascender: number; descender: number; overshoot: number };
-  /** In build order. */
+  metrics: { upm: number; xHeight: number; ascender: number; descender: number; overshoot: number; capHeight: number; figureHeight: number };
+  /** The lowercase, in build order. */
   letters: Letter[];
+  /** Capitals and figures, in build order (phase 7). */
+  caps: Letter[];
+  figures: Letter[];
+  /** Every glyph: lowercase, capitals, figures. */
+  glyphs: Letter[];
   byName: Record<string, Letter>;
   /** Advance of the space. */
   space: number;
@@ -518,7 +535,223 @@ function build(letter: string, r: Resolver, project: Project, cache?: PartCache)
   return out;
 }
 
+// ---------- capitals and figures (phase 7) ----------
+
+/** Sizes of the capitals or the figures, for one letter's resolver. */
+function capSize(r: Resolver, group: 'cap' | 'figure'): CapSize {
+  const X = r.get('metrics.xHeight');
+  const H = r.get(group === 'cap' ? 'metrics.capHeight' : 'metrics.figureHeight');
+  const k = r.get('weight.capRatio');
+  const stem = r.get('weight.stem') * k;
+  const S = (r.get('weight.stem') + r.get('stem.weightOffset')) * k;
+  const D = stem * r.get('diagonal.weight');
+  return {
+    H, os: r.get('metrics.overshoot'), S,
+    T: stem * r.get('weight.contrast') * r.get('crossbar.weight'),
+    thin: stem * r.get('weight.contrast'),
+    side: stem * r.get('weight.curveWeight'),
+    D,
+    vertex: D * (1 - clamp01(r.get('diagonal.vertexThinning'))),
+    W: r.get(group === 'cap' ? 'proportion.capWidth' : 'proportion.figureWidth'),
+    roundRatio: r.get('proportion.roundRatio'),
+    bar: r.get('proportion.capBar'),
+    aperture: clamp01(r.get('traits.aperture')) * 90,
+    hookDepth: r.get('hook.depth') * (H / Math.max(X, 1)),
+    xHeight: X,
+  };
+}
+
+/** Run a capital's or a figure's recipe (caps.ts) with a kit that places parts. */
+function buildShaped(letter: string, r: Resolver, project: Project, cache?: PartCache): Built {
+  const group = groupOf(letter) as 'cap' | 'figure';
+  const s = capSize(r, group);
+  const recipe = (group === 'cap' ? CAP_RECIPES : FIGURE_RECIPES)[letter];
+  const out: Built = [];
+  const own = project.letters[letter]?.nodes;
+  const letterEdits = (key: string) => {
+    if (!own) return undefined;
+    const o: Record<string, NodeDelta> = {};
+    for (const [k, d] of Object.entries(own)) if (k.startsWith(key + '.')) o[k.slice(key.length + 1)] = d;
+    return o;
+  };
+  const edit = (shape: PartShape, type: PartType, key: string) => applyEdits(shape, project.parts[type]?.nodes, letterEdits(key));
+  const push = (key: string, type: PartType, shape: PartShape, inputs: Record<string, number>, e: Edited, orient: PartInstance['orient'] = { x: 1, y: 1 }, editable = true) => {
+    out.push({ key, type, shape, inputs, measure: measureOf(type, shape), frame: e.frame, orient, editable: editable ? editableOf(shape) : [], edited: e.edited, far: e.far });
+  };
+  const boxOf = (shape: PartShape): Box => {
+    const b = bounds(shape.contours);
+    return { x0: b.xMin, x1: b.xMax, y0: b.yMin, y1: b.yMax };
+  };
+  const tension = r.get('traits.tension'), agreement = r.get('traits.agreement'), stress = r.get('traits.stressAngle');
+  const terminalAngle = r.get('traits.terminalAngle');
+
+  const kit: Kit = {
+    s,
+    stem(key, x, bottom = 0, top = s.H, weight = s.S) {
+      const input: PartInputs['stem'] = { weight, bottom, top, topCut: 0 };
+      const e = edit(generate('stem', input, cache), 'stem', key);
+      const shape = movePart(e.shape, x);
+      push(key, 'stem', shape, { ...input }, e);
+      return boxOf(shape);
+    },
+    bar(key, x0, x1, y, weight = s.T) {
+      const input: PartInputs['crossbar'] = { x0, x1, y, weight };
+      const e = edit(generate('crossbar', input, cache), 'crossbar', key);
+      push(key, 'crossbar', e.shape, { ...input }, e);
+      return boxOf(e.shape);
+    },
+    diag(key, xb, yb, xt, yt, wb = s.D, wt = s.D) {
+      const input: PartInputs['diagonal'] = { x0: xb, y0: yb, x1: xt, y1: yt, weightBottom: wb, weightTop: wt };
+      const e = edit(generate('diagonal', input, cache), 'diagonal', key);
+      push(key, 'diagonal', e.shape, { ...input }, e);
+    },
+    half(dx, dy, w) {
+      // As the diagonal generator measures it. A run that depends on the answer (an end
+      // placed by its own corner) is solved by iterating: it settles in a few steps.
+      const at = (h: number) => w / Math.max(dy / Math.hypot(typeof dx === 'number' ? dx : dx(h), dy), 0.17) / 2;
+      let h = at(w / 2);
+      for (let i = 0; i < 24 && typeof dx !== 'number'; i++) h = at(h);
+      return h;
+    },
+    round(key, o) {
+      const input: PartInputs['round'] = {
+        xHeight: o.height, overshoot: o.overshoot ?? s.os, counter: o.counter, side: s.side, thin: s.thin,
+        tension: tension + r.get('round.tensionOffset'), agreement, stress, bias: r.get('traits.bias'),
+      };
+      const e = edit(generate('round', input, cache), 'round', key);
+      let shape = e.shape, inputs: Record<string, number> = { ...input };
+      if (o.cut) {
+        let [up, low] = o.cut;
+        // A squat round (the bowls of 3 and 5) often cannot take a level cut: the cut is
+        // then square across the stroke, as on the s. That is its normal shape, not a hold.
+        const quiet = (x: PartShape): PartShape => ({ ...x, limits: x.limits.filter((l) => l !== 'terminal angle held perpendicular to the stroke') });
+        const cutAt = (u: number, l: number) => {
+          const tu = o.square?.[0] ? u : terminalAngle, tl = o.square?.[1] ? l : terminalAngle;
+          return cached('round.cut', () => quiet(cutRoundAt(e.shape, u, tu, l, tl)), { ...input, up: u, low: l, tu, tl, edits: editKey(e) }, cache);
+        };
+        shape = cutAt(up, low);
+        // A cut asked at 85 degrees or more means "as near the top or bottom as the stroke
+        // allows" (the joins inside 3 and 5): with a tilted stress the extreme moves off 90,
+        // so it steps back until it fits, rather than report a hold. If it still does not
+        // fit at 60, the hold is the aperture's, and the cut stays as asked.
+        const held = (x: PartShape) => x.limits.includes('aperture held to fit the stroke');
+        const extreme = [up >= 85, low >= 85];
+        if (held(shape) && (extreme[0] || extreme[1])) {
+          let u = up, l = low, x = shape;
+          while (held(x) && (extreme[0] ? u : l) > 60) {
+            if (extreme[0]) u -= 2;
+            if (extreme[1]) l -= 2;
+            x = cutAt(u, l);
+          }
+          if (!held(x)) [shape, up, low] = [x, u, l];
+        }
+        inputs = { ...input, upper: up, lower: low, terminalAngle };
+      }
+      let orient: PartInstance['orient'] = { x: 1, y: 1 };
+      if (o.mirror) {
+        const b = bounds(shape.contours);
+        shape = mirrorPart(shape, (b.xMin + b.xMax) / 2);
+        orient = { x: -1, y: 1 };
+      }
+      const b = bounds(shape.contours);
+      shape = movePart(shape, o.x - b.xMin, (o.y ?? 0));
+      if (!o.dry) push(key, 'round', shape, inputs, e, orient);
+      const ends = o.cut ? shape.edges.flatMap((ed) => ed.nodes.filter((n) => n.name.includes('terminal')).map((n) => ({ x: n.at.x, y: n.at.y }))) : [];
+      return { ...boxOf(shape), ends };
+    },
+    bowl(key, o) {
+      const input: PartInputs['bowl'] = {
+        xHeight: o.height, overshoot: o.overshoot ?? 0, stem: s.S, counter: o.counter, side: s.side, thin: s.thin,
+        // Leaves the stem as close to its ends as the thin stroke allows (the bowl generator
+        // holds a join above the counter's top).
+        apexShift: r.get('bowl.apexShift'), tension, agreement, stress,
+        // No thinning at the joins: the outer edge leaves from the stem's corner, as a D's does.
+        topJoin: (1.35 * s.thin) / Math.max(o.height, 1) + (o.join ?? 0), bottomJoin: (1.35 * s.thin) / Math.max(o.height, 1) + (o.join ?? 0), joinThinning: 0,
+      };
+      const e = edit(generate('bowl', input, cache), 'bowl', key);
+      const shape = movePart(e.shape, o.x, o.y);
+      push(key, 'bowl', shape, { ...input }, e);
+      // A capital's bowl leaves its stem square, along the cap height and the baseline
+      // (or the bar): the arch's join, sunk below the stem's corner, would leave a notch
+      // there. A bar from inside the stem to the bowl's top and bottom fills it.
+      const at = (n: string) => shape.edges.flatMap((ed) => ed.nodes).find((x) => x.name === n)!.at;
+      for (const [end, outer, inner] of [['Top', at('outer.top'), at('inner.top')], ['Bottom', at('outer.bottom'), at('inner.bottom')]] as const) {
+        const x1 = Math.min(outer.x, inner.x);
+        if (x1 > o.x + s.S) kit.bar(key + end, o.x + s.S / 2, x1, (outer.y + inner.y) / 2, Math.abs(outer.y - inner.y));
+      }
+      return boxOf(shape);
+    },
+    cup(key, o) {
+      // An O turned a quarter and cut square through its middle: what hangs below is the
+      // U's bottom. Its thin strokes, turned upright, are as heavy as the stems they run
+      // into, and it ends level at the depth, where the tangent is upright, so the stems
+      // stand on it flush.
+      const half = o.depth + s.os;
+      const input: PartInputs['round'] = {
+        xHeight: o.width, overshoot: 0, counter: Math.max(2 * (half - s.thin), 4), side: s.thin, thin: s.S,
+        tension: tension + r.get('round.tensionOffset'), agreement, stress: 0, bias: 0,
+      };
+      const e = edit(generate('round', input, cache), 'round', key);
+      // A cut keeps 2 degrees inside the quarter it falls in, so the closest to the middle is
+      // 88: the ends stand a fraction of a unit off upright, inside the stems.
+      const cut = cached('round.cut', () => cutRoundAt(e.shape, 88, 88, 88, 88), { ...input, up: 88, low: 88, tu: 88, tl: 88, edits: editKey(e) }, cache);
+      // Three quarter turns: the cut side, on the right, now faces up.
+      let shape = turnPart(turnPart(turnPart(cut)));
+      const b = bounds(shape.contours);
+      shape = movePart(shape, o.x - b.xMin, -s.os - b.yMin);
+      // A turned part has no edit frame the editor can follow yet: it is not dragged.
+      push(key, 'round', shape, { ...input, upper: 88, lower: 88 }, e, { x: 1, y: 1 }, false);
+      // The ends are a few units off level (the 88 degree cut): the box's top is the lower
+      // corner, up to which the stroke is whole, so a stem standing there leaves no notch.
+      const ends = shape.edges.flatMap((ed) => ed.nodes).filter((n) => n.name.includes('terminal')).map((n) => n.at.y);
+      return { ...boxOf(shape), y1: Math.min(...ends) };
+    },
+    hook(key, o) {
+      const input: PartInputs['hook'] = {
+        depth: o.depth, overshoot: s.os, stem: s.S, reach: o.reach, thin: s.thin, tension, join: r.get('hook.join'),
+        terminalReach: r.get('traits.terminalReach'), terminalAngle,
+      };
+      const e = edit(generate('hook', input, cache), 'hook', key);
+      let shape = e.shape;
+      let orient: PartInstance['orient'] = { x: 1, y: 1 };
+      if (o.at === 'top') shape = movePart(shape, o.x, o.line - o.depth);
+      else {
+        shape = movePart(flipPartY(shape, o.depth / 2), o.x, o.line);
+        orient = { x: 1, y: -1 };
+      }
+      push(key, 'hook', shape, { ...input }, e, orient);
+      return { join: shape.edges[0].nodes.find((n) => n.name === 'outer.join')!.at.y };
+    },
+    spine(key, o) {
+      const input: PartInputs['spine'] = {
+        xHeight: o.height, overshoot: s.os, counter: o.counter, side: s.side, thin: s.thin, tension, agreement, stress,
+        balance: r.get('spine.balance'), slope: r.get('spine.slope') * (o.height / Math.max(s.xHeight, 1)),
+        aperture: r.get('traits.aperture'), terminalAngle,
+      };
+      const e = edit(generate('spine', input, cache), 'spine', key);
+      const shape = movePart(e.shape, o.x);
+      push(key, 'spine', shape, { ...input }, e);
+      return boxOf(shape);
+    },
+  };
+
+  const transform = recipe(kit);
+  if (transform) {
+    const b = bounds(out.flatMap((p) => p.shape.contours));
+    const cx = (b.xMin + b.xMax) / 2;
+    if (transform === 'rotate180') return out.map((p) => ({ ...p, shape: rotatePart(p.shape, cx, s.H / 2), transform: 'rotate180', orient: { x: (-p.orient.x) as 1 | -1, y: (-p.orient.y) as 1 | -1 } }));
+    return out.map((p) => ({ ...p, shape: mirrorPart(p.shape, cx), transform: 'mirror', orient: { x: (-p.orient.x) as 1 | -1, y: p.orient.y } }));
+  }
+  return out;
+}
+
 // ---------- model ----------
+
+/** A shape moved by dx and rounded to whole units, as the font stores it. */
+function roundedShape(shape: Shape, dx: number): Shape {
+  const r = (q: Pt) => pt(Math.round(q.x + dx), Math.round(q.y));
+  return shape.map((c) => ({ start: r(c.start), segs: c.segs.map((g) => (g.kind === 'line' ? { kind: 'line' as const, to: r(g.to) } : { kind: 'cubic' as const, c1: r(g.c1), c2: r(g.c2), to: r(g.to) })) }));
+}
 
 /** The whole pipeline. Pass the same cache on every call to rebuild only what changed. */
 export function buildModel(project: Project, cache?: PartCache): Model {
@@ -526,9 +759,9 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   const limits: string[] = [];
 
   // 1. Draw every letter at its own origin.
-  const drawn = LETTERS.map((name) => {
+  const drawn = GLYPHS.map((name) => {
     const r = project.letters[name]?.offsets ? createResolver(project, name) : font;
-    const built = build(name, r, project, cache);
+    const built = groupOf(name) === 'lower' ? build(name, r, project, cache) : buildShaped(name, r, project, cache);
     for (const p of built) for (const l of p.shape.limits) limits.push(`${name} ${p.key}: ${l}`);
     const contours = built.flatMap((p) => p.shape.contours);
     return { name, built, contours, box: bounds(contours) };
@@ -543,17 +776,37 @@ export function buildModel(project: Project, cache?: PartCache): Model {
   const n = drawn.find((d) => d.name === 'n');
   const nCounter = n ? counterArea(n.contours, xHeight) : font.get('proportion.counterWidth') * xHeight;
   const target = font.get('spacing.spaceRatio') * nCounter;
-  const ys = rows(zone.bottom, zone.top, ROWS);
+  // Capitals and figures are measured in their own zones, up to the cap height and the
+  // figure height (phase 7). Their target keeps the lowercase's white per unit of
+  // height, times the cap spacing ratio.
+  const capHeight = font.get('metrics.capHeight'), figureHeight = font.get('metrics.figureHeight');
+  const groupZone = (top: number): Zone => ({ bottom: -over, top: top + over });
+  const groupTarget = (z: Zone) => (target / H) * (z.top - z.bottom) * font.get('spacing.capRatio');
+  const capZone = groupZone(capHeight), figureZone = groupZone(figureHeight);
+  const zones: Record<GlyphGroup, { zone: Zone; target: number }> = {
+    lower: { zone, target },
+    cap: { zone: capZone, target: groupTarget(capZone) },
+    figure: { zone: figureZone, target: groupTarget(figureZone) },
+  };
+  const rowsOf: Record<GlyphGroup, number[]> = {
+    // As many rows per unit of height as the lowercase gets, so a taller zone is read as finely.
+    lower: rows(zone.bottom, zone.top, ROWS),
+    cap: rows(capZone.bottom, capZone.top, Math.ceil(ROWS * (capZone.top - capZone.bottom) / H)),
+    figure: rows(figureZone.bottom, figureZone.top, Math.ceil(ROWS * (figureZone.top - figureZone.bottom) / H)),
+  };
   const measured = new Map<string, Record<Side, SideMeasure>>(drawn.map((d) => {
+    const g = groupOf(d.name);
+    const ys = rowsOf[g];
     const runs = scanRows(d.contours, ys);
-    const exact = zoneExtremes(d.contours, zone);
+    const exact = zoneExtremes(d.contours, zones[g].zone);
     return [d.name, { left: measureFromRows(runs, ys, 'left', depth, exact.min), right: measureFromRows(runs, ys, 'right', depth, exact.max) }];
   }));
 
   // 3. Each side takes its class's value, measured on the first member that exists,
   //    plus the class offset and the letter offset. Sidebearings and advances are
   //    rounded to whole units, as the font stores them.
-  const letters: Letter[] = drawn.map(({ name, built, box }) => {
+  const drawnContours = (name: string) => drawn.find((d) => d.name === name)!.contours;
+  const glyphs: Letter[] = drawn.map(({ name, built, box }) => {
     const own = measured.get(name)!;
     const side = (s: Side) => {
       const cls = sideClassOf(name, s);
@@ -568,7 +821,8 @@ export function buildModel(project: Project, cache?: PartCache): Model {
       const measuredOn = ownShape(name) ? name : cls.members.find((m) => measured.has(m) && !ownShape(m)) ?? name;
       const classOffset = cls.members.length > 1 ? project.sideClasses?.[cls.id] ?? 0 : 0;
       const letterOffset = project.letters[name]?.spacing?.[s] ?? 0;
-      const auto = autoSidebearing(measured.get(measuredOn)![s], target, H);
+      const z = zones[groupOf(name)];
+      const auto = autoSidebearing(measured.get(measuredOn)![s], z.target, z.zone.top - z.zone.bottom);
       return { classId: cls.id, classLabel: cls.label, members: cls.members, measuredOn, auto, classOffset, letterOffset, total: auto + classOffset + letterOffset };
     };
     const L = side('left'), R = side('right');
@@ -589,13 +843,21 @@ export function buildModel(project: Project, cache?: PartCache): Model {
     const lsb = Math.round(L.total - (own.left.extreme - box.xMin));
     // Never narrower than its own ink inside the zone: rounding must not undo the hold.
     const inkStart = Math.max(0, lsb + (own.left.extreme - box.xMin));
-    const advance = Math.max(Math.round(lsb + width + R.total - (box.xMax - own.right.extreme)), short > -1 ? Math.ceil(inkStart + own.right.extreme - own.left.extreme) : -Infinity);
     const dx = lsb - box.xMin;
+    // The font rounds every point to a whole unit, which moves the right extreme by up to
+    // half a unit; rounding the advance as well could leave the right side a whole unit
+    // off. So the advance is set from the right extreme as the font will have it (phase 7).
+    const rounded = zoneExtremes(roundedShape(drawnContours(name), dx), zones[groupOf(name)].zone).max;
+    const fontRight = Number.isFinite(rounded) ? rounded : own.right.extreme + dx;
+    const inZone = own.right.extreme - own.left.extreme;
+    // Never narrower than its own ink in the zone, whatever the rounding did.
+    const advance = Math.max(Math.round(fontRight + R.total), short > -1 ? Math.ceil(inkStart + inZone) : -Infinity, Math.ceil(inZone - 1e-9));
     const parts: PartInstance[] = built.map((p) => ({ ...p, shape: movePart(p.shape, dx) }));
     const { total: _l, ...left } = L;
     const { total: _r, ...right } = R;
     return {
       name,
+      group: groupOf(name),
       unicode: name.codePointAt(0)!,
       parts,
       contours: parts.flatMap((p) => p.shape.contours),
@@ -618,11 +880,16 @@ export function buildModel(project: Project, cache?: PartCache): Model {
       ascender: font.get('metrics.ascender'),
       descender: font.get('metrics.descender'),
       overshoot: font.get('metrics.overshoot'),
+      capHeight,
+      figureHeight,
     },
-    letters,
-    byName: Object.fromEntries(letters.map((l) => [l.name, l])),
+    letters: glyphs.filter((l) => l.group === 'lower'),
+    caps: glyphs.filter((l) => l.group === 'cap'),
+    figures: glyphs.filter((l) => l.group === 'figure'),
+    glyphs,
+    byName: Object.fromEntries(glyphs.map((l) => [l.name, l])),
     space: Math.max(0, Math.round(font.get('spacing.wordSpace'))),
-    spacing: { zone, depth, target, counterArea: nCounter },
+    spacing: { zone, depth, target, counterArea: nCounter, groups: { cap: zones.cap, figure: zones.figure } },
     limits,
   };
 }
@@ -634,8 +901,8 @@ export function toFontSource(model: Model, names: Partial<FontInfo> | { familyNa
     ? { ...FONT_INFO_DEFAULTS, family: names.familyName, style: names.styleName }
     : { ...FONT_INFO_DEFAULTS, ...names };
   const space: GlyphSource = { name: 'space', unicodes: [0x20], advance: Math.round(model.space), contours: [] };
-  const glyphs: GlyphSource[] = model.letters.map((l) => ({
-    name: l.name,
+  const glyphs: GlyphSource[] = (model.glyphs ?? model.letters).map((l) => ({
+    name: glyphName(l.name),
     unicodes: [l.unicode],
     advance: Math.round(l.advance),
     contours: l.contours,
@@ -648,8 +915,7 @@ export function toFontSource(model: Model, names: Partial<FontInfo> | { familyNa
     copyright: info.copyright,
     upm: model.metrics.upm,
     xHeight: Math.round(model.metrics.xHeight),
-    // No capitals until phase 7. A plausible value keeps apps that read it happy.
-    capHeight: Math.round(model.metrics.ascender * 0.946),
+    capHeight: Math.round(model.metrics.capHeight),
     ascender: Math.round(model.metrics.ascender),
     descender: Math.round(model.metrics.descender),
     glyphs: [notdef, space, ...glyphs],

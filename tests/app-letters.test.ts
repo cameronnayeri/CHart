@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { createApi } from '../server/api.ts';
-import { LETTERS } from '../src/core/assemble.ts';
+import { CAPS, FIGURES, GLYPHS, LETTERS } from '../src/core/assemble.ts';
 import { repoRoot, tryPlaywright } from './helpers.ts';
 
 const pw = tryPlaywright();
@@ -53,7 +53,8 @@ describe.skipIf(!pw)('letters, offsets and marks in a browser', () => {
 
   it('shows every letter of the phase in the grid, in build order', async () => {
     const order = await page.locator('.cell').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.letter));
-    expect(order).toEqual([...LETTERS]);
+    // From phase 7 the capitals and figures follow the lowercase.
+    expect(order).toEqual([...LETTERS, ...CAPS, ...FIGURES]);
   });
 
   it('opens every letter in the editor', async () => {
@@ -77,7 +78,8 @@ describe.skipIf(!pw)('letters, offsets and marks in a browser', () => {
     // spacing follows the n counter, so a round may move by a unit. The marks follow
     // the model exactly.
     const moved = await page.evaluate(() => [...(window as any).sansBuilder.state.affected]); // eslint-disable-line @typescript-eslint/no-explicit-any
-    expect(await marked('affected')).toEqual(LETTERS.filter((l) => moved.includes(l)));
+    // From phase 7 that includes the capitals and figures, whose spacing follows the n too.
+    expect(await marked('affected')).toEqual(GLYPHS.filter((l) => moved.includes(l)));
     await page.click('.row[data-id="arch.width"] .reset');
   });
 

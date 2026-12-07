@@ -5,7 +5,7 @@
 // every rebuild is the worst case.
 
 import { describe, expect, it } from 'vitest';
-import { buildModel, LETTERS, type PartCache } from '../src/core/assemble.ts';
+import { buildModel, GLYPHS, LETTERS, type PartCache } from '../src/core/assemble.ts';
 import { defaultProject } from '../src/core/project.ts';
 import { setValue } from '../src/core/resolve.ts';
 
@@ -29,7 +29,9 @@ describe('rebuild time', () => {
     for (let i = 0; i < 200; i++) buildModel(next()); // warm up
     const ms = median(() => buildModel(next()), 400);
     const perLetter = ms / LETTERS.length;
-    console.log(`rebuild: ${ms.toFixed(3)} ms for ${LETTERS.length} letters, ${(perLetter * 26).toFixed(2)} ms at 26 letters`);
+    // From phase 7 the model also draws and spaces 26 capitals and 10 figures: the budget
+    // is unchanged and now covers all of them.
+    console.log(`rebuild: ${ms.toFixed(3)} ms for ${GLYPHS.length} glyphs (${LETTERS.length} lowercase)`);
     expect(ms).toBeLessThan(BUDGET_MS);
     expect(perLetter * 26).toBeLessThan(BUDGET_MS);
   });

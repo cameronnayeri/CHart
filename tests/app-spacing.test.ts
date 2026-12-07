@@ -90,8 +90,9 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
     const adv = Object.fromEntries(model);
     expect(await proofWidth('nnoonoon')).toBeCloseTo(4 * adv.n + 4 * adv.o, 0);
     expect(await page.locator('#proof-waterfall > *').count()).toBeGreaterThan(5);
-    // Words made only of the letters that exist (n and o in phase 2, eight letters from phase 3).
-    const have = Object.keys(adv).join('');
+    // Words made only of the letters that exist (n and o in phase 2, eight letters from
+    // phase 3). From phase 7 the capitals and figures exist too, and the proof uses them.
+    const have = ((await app((a) => a.state.model.glyphs.map((l: { name: string }) => l.name))) as string[]).join('');
     expect(await page.inputValue('#proof-text')).toMatch(new RegExp(`^[${have} ]+$`));
   });
 

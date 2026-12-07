@@ -1,4 +1,5 @@
-// The letter grid: every letter that exists, live. Click to select.
+// The letter grid: every letter that exists, live, then the capitals and the figures
+// (phase 7). Click to select.
 // A dark border marks the letters the last edit changed (in shape or spacing). An
 // orange name marks a letter that carries its own offsets.
 
@@ -32,7 +33,7 @@ export function createLetters(root: HTMLElement, getState: () => State, onSelect
     const { model, selected, affected, project } = getState();
     const c = colours();
     const m = model.metrics;
-    for (const letter of model.letters) {
+    for (const letter of model.glyphs) {
       const { button, canvas } = ensure(letter.name);
       button.classList.toggle('selected', letter.name === selected);
       button.classList.toggle('affected', affected.has(letter.name));
@@ -41,6 +42,9 @@ export function createLetters(root: HTMLElement, getState: () => State, onSelect
       button.classList.toggle('offsets', carries);
       button.title = carries ? `Edit ${letter.name}. Carries its own offsets.` : `Edit ${letter.name}`;
       const { ctx, w, h } = prepare(canvas);
+      // One scale for every cell, from the ascender and descender, so a change to the
+      // capitals does not redraw the lowercase. A capital taller than the ascender runs
+      // into the cell's margin (the editor shows it whole).
       const top = Math.max(m.ascender, m.xHeight + m.overshoot), bottom = Math.min(m.descender, -m.overshoot);
       const scale = Math.min((h - 8) / (top - bottom), (w - 8) / letter.advance);
       const ox = (w - letter.advance * scale) / 2, oy = 4 + top * scale + (h - 8 - (top - bottom) * scale) / 2;

@@ -65,6 +65,12 @@ export const SIDE_CLASSES: SideClass[] = [
   { id: 'round-right', side: 'right', label: 'round', members: ['o'] },
   { id: 'bowl-left', side: 'left', label: 'bowl', members: ['d', 'q'] },
   { id: 'bowl-right', side: 'right', label: 'bowl', members: ['b', 'p'] },
+  // Phase 7: capitals. The H's stems and the O's sides, as the n and o are for the lowercase.
+  { id: 'capstem-left', side: 'left', label: 'cap stem', members: ['H', 'B', 'D', 'E', 'F', 'I', 'K', 'L', 'M', 'N', 'P', 'R'] },
+  { id: 'capstem-right', side: 'right', label: 'cap stem', members: ['H', 'I', 'M', 'N'] },
+  // Only the Q shares the O's left side exactly: C and G are narrower rounds, and the
+  // Q's tail takes white from its right, so those sides are measured on the letter itself.
+  { id: 'capround-left', side: 'left', label: 'cap round', members: ['O', 'Q'] },
 ];
 
 /** The class of one side of a letter. A side in no shared class is a class of one. */
@@ -83,43 +89,71 @@ export function sideClassOf(letter: string, side: Side): SideClass {
  * A row exactly on a horizontal edge counts the ink above it.
  */
 export function scanRows(shape: Shape, ys: number[], steps = 24): number[][] {
-  const hits: { x: number; dir: number }[][] = ys.map(() => []);
-  if (!ys.length) return [];
+  const n = ys.length;
+  if (!n) return [];
   const y0 = ys[0];
-  const dy = ys.length > 1 ? (ys[ys.length - 1] - y0) / (ys.length - 1) : 1;
+  const dy = n > 1 ? (ys[n - 1] - y0) / (n - 1) : 1;
   const uniform = ys.every((y, i) => Math.abs(y - (y0 + i * dy)) < 1e-9);
-  for (const c of shape) {
-    const poly = flatten(c, steps);
+  const polys = shape.map((c) => flatten(c, steps));
+  // Two passes over the edges, without an object per crossing: count the crossings on
+  // each row, then fill flat arrays. A rebuild scans every letter, so this is hot.
+  const range = (lo: number, hi: number): [number, number] => (uniform && dy > 0
+    ? [Math.max(0, Math.ceil((lo - y0) / dy - 1e-9)), Math.min(n - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1)]
+    : [0, n - 1]);
+  const count = new Int32Array(n + 1);
+  for (const poly of polys) {
+    for (let i = 0; i < poly.length - 1; i++) {
+      const a = poly[i], b = poly[i + 1];
+      if (a.y === b.y) continue;
+      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+      const [k0, k1] = range(lo, hi);
+      for (let k = k0; k <= k1; k++) if (ys[k] >= lo && ys[k] < hi) count[k + 1]++;
+    }
+  }
+  for (let k = 0; k < n; k++) count[k + 1] += count[k];
+  const xs = new Float64Array(count[n]), dirs = new Int8Array(count[n]);
+  const fill = count.slice(0, n);
+  for (const poly of polys) {
     for (let i = 0; i < poly.length - 1; i++) {
       const a = poly[i], b = poly[i + 1];
       if (a.y === b.y) continue;
       const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
       const dir = b.y > a.y ? 1 : -1;
-      // rows with lo <= y < hi
-      let k0 = 0, k1 = ys.length - 1;
-      if (uniform && dy > 0) {
-        k0 = Math.max(0, Math.ceil((lo - y0) / dy - 1e-9));
-        k1 = Math.min(ys.length - 1, Math.ceil((hi - y0) / dy - 1e-9) - 1);
-      }
+      const [k0, k1] = range(lo, hi);
       for (let k = k0; k <= k1; k++) {
         const y = ys[k];
         if (y < lo || y >= hi) continue;
-        hits[k].push({ x: a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y), dir });
+        const j = fill[k]++;
+        xs[j] = a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y);
+        dirs[j] = dir;
       }
     }
   }
-  return hits.map((row) => {
-    row.sort((p, q) => p.x - q.x);
+  const out: number[][] = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const s0 = count[k], s1 = count[k + 1];
+    // Insertion sort by x: a row crosses a letter a handful of times.
+    for (let i = s0 + 1; i < s1; i++) {
+      const x = xs[i], d = dirs[i];
+      let j = i - 1;
+      while (j >= s0 && xs[j] > x) {
+        xs[j + 1] = xs[j];
+        dirs[j + 1] = dirs[j];
+        j--;
+      }
+      xs[j + 1] = x;
+      dirs[j + 1] = d;
+    }
     const runs: number[] = [];
     let w = 0;
-    for (const h of row) {
+    for (let i = s0; i < s1; i++) {
       const before = w;
-      w += h.dir;
-      if (before === 0 && w !== 0) runs.push(h.x);
-      else if (before !== 0 && w === 0) runs.push(h.x);
+      w += dirs[i];
+      if ((before === 0) !== (w === 0)) runs.push(xs[i]);
     }
-    return runs;
-  });
+    out[k] = runs;
+  }
+  return out;
 }
 
 /**
@@ -137,7 +171,7 @@ const band = (ys: number[], a: number, b: number) => (ys.length ? (b - a) / ys.l
 const step = (ys: number[]) => (ys.length > 1 ? (ys[ys.length - 1] - ys[0]) / (ys.length - 1) : 0);
 
 /** Rows per zone for the engine. About 3 units apart at a 500 unit x-height. */
-export const ROWS = 160;
+export const ROWS = 320;
 
 // ---------- one side ----------
 
@@ -162,21 +196,27 @@ export interface Zone {
 
 /** Measure one side from rows already scanned (see scanRows). */
 export function measureFromRows(runs: number[][], ys: number[], side: Side, depth: number, exact?: number): SideMeasure {
-  const margins = runs.map((r) => (r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN));
-  const found = margins.filter((x) => !Number.isNaN(x));
-  if (!found.length) return { side, ys, margins, extreme: 0, limit: 0, area: 0 };
+  const n = runs.length;
+  const margins: number[] = new Array(n);
+  let rowExtreme = side === 'left' ? Infinity : -Infinity;
+  for (let k = 0; k < n; k++) {
+    const r = runs[k];
+    const x = r.length ? (side === 'left' ? r[0] : r[r.length - 1]) : NaN;
+    margins[k] = x;
+    if (side === 'left' ? x < rowExtreme : x > rowExtreme) rowExtreme = x;
+  }
+  if (!Number.isFinite(rowExtreme)) return { side, ys, margins, extreme: 0, limit: 0, area: 0 };
   // Rows can pass either side of a sharp corner (a cut terminal), so the exact
   // outermost point, when given, wins.
-  const rowExtreme = side === 'left' ? Math.min(...found) : Math.max(...found);
   const extreme = exact === undefined || !Number.isFinite(exact) ? rowExtreme : side === 'left' ? Math.min(rowExtreme, exact) : Math.max(rowExtreme, exact);
   const d = Math.max(0, depth);
   const limit = side === 'left' ? extreme + d : extreme - d;
-  const white = margins.map((x) => {
-    if (Number.isNaN(x)) return d;
-    return side === 'left' ? Math.min(x, limit) - extreme : extreme - Math.max(x, limit);
-  });
-  const area = white.reduce((sum, w) => sum + w, 0) * step(ys);
-  return { side, ys, margins, extreme, limit, area };
+  let white = 0;
+  for (let k = 0; k < n; k++) {
+    const x = margins[k];
+    white += Number.isNaN(x) ? d : side === 'left' ? Math.min(x, limit) - extreme : extreme - Math.max(x, limit);
+  }
+  return { side, ys, margins, extreme, limit, area: white * step(ys) };
 }
 
 /**

@@ -3,7 +3,8 @@
 // that read it come out different. tests/app.test.ts checks the same thing on screen.
 
 import { describe, expect, it } from 'vitest';
-import { buildModel, toFontSource, LETTERS, type Model, type PartCache } from '../src/core/assemble.ts';
+import { buildModel, toFontSource, CAPS, FIGURES, LETTERS, type Model, type PartCache } from '../src/core/assemble.ts';
+import { glyphName } from '../src/core/caps.ts';
 import { defaultProject, storeLetterOffset } from '../src/core/project.ts';
 import { createResolver, setValue } from '../src/core/resolve.ts';
 import { SCHEMA } from '../src/core/schema.ts';
@@ -66,6 +67,13 @@ const EFFECT: Record<string, ('n' | 'o' | 'metrics')[]> = {
   'spacing.depth': [],
   'spacing.zoneOvershoot': [],
   'spacing.wordSpace': [],
+  // Phase 7: capitals and figures. The cap and figure heights are font metrics; the rest
+  // shape or space only the capitals and figures.
+  'metrics.capHeight': ['metrics'],
+  'metrics.figureHeight': ['metrics'],
+  'weight.capRatio': [],
+  'proportion.capWidth': [], 'proportion.figureWidth': [], 'proportion.capBar': [],
+  'spacing.capRatio': [],
 };
 
 describe('n and o from parameters', () => {
@@ -176,7 +184,9 @@ describe('n and o from parameters', () => {
 describe('export of the generated letters', () => {
   it('compiles n and o into an OTF that reads back with the same metrics', async () => {
     const src = toFontSource(base);
-    expect(src.glyphs.map((g) => g.name)).toEqual(['.notdef', 'space', ...LETTERS]); // every letter of the phase, n and o first
+    // Every letter of the phase, n and o first; from phase 7 the capitals and the figures
+    // follow, the figures under their production names (zero to nine).
+    expect(src.glyphs.map((g) => g.name)).toEqual(['.notdef', 'space', ...LETTERS, ...CAPS, ...FIGURES.map(glyphName)]);
     const font = parse(buildOtf(src, await nodeEngine()));
     const n = font.charToGlyph('n'), o = font.charToGlyph('o');
     expect(n.advanceWidth).toBe(Math.round(base.byName.n.advance));

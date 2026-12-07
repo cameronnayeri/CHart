@@ -671,3 +671,100 @@ None was deleted and none was loosened.
 - **Open the UFO** (`exports/<name>.ufo`) in Glyphs if you have it, or in Fontra. The parts stay as separate overlapping contours in the UFO, as before; that is expected.
 - **Print the proof** (Print in the Proof bar) and read it on paper at the brief's size. `build/review/phase6-print.pdf` shows the layout.
 - **Save as and the project menu**: whether a reload on opening a folder feels too abrupt.
+
+## Phase 7: capitals and figures (6 Dec 2026)
+
+### Review notes from phases 5 and 6
+
+None came back before this phase started. The phase 5 and phase 6 lists under "For review by eye" are still open: the preset review, installing a font, setting a page in a layout app.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| A to Z and 0 to 9 exist in both presets | Yes, in all three presets and the blank font, with no hold and every part sound (`tests/caps.test.ts`). They also stay sound with every parameter run across its soft range and 50% past each end, and in 400 random projects |
+| ...and proof evenly beside the lowercase | Every pair of capitals (676) and every pair of figures (100) is within the 1.5-unit gap tolerance of its ideal, in the blank font and each preset, measured the independent way from phase 3 on the compiled font. H next to n sits halfway between HH and nn, within the tolerance (`tests/spacing-even.test.ts`). Whether they look even is yours to judge: see the review list |
+
+### What the capitals and figures are made of
+
+They use the lowercase parts: stem, crossbar, round, bowl, hook, diagonal and spine. So traits, part values and hand edits on a part reach the capitals too, as the plan's "shared parts" asks. What differs is size, from seven new parameters, all in a new **Caps** group in the panel:
+
+| Parameter | Default | Does |
+| --- | --- | --- |
+| Cap height | x-height × 1.4 (700) | Height of the capitals |
+| Figure height | the cap height | Height of the figures. Following the cap height makes them lining figures. Set it on its own and it stays put |
+| Cap weight | 1.08 | Stem of capitals and figures against the lowercase stem. Capitals look lighter than lowercase at the same weight, so they are a little heavier |
+| Cap counter width | counter width × 1.4 (392) | The white inside the H. Every capital's width follows it |
+| Figure counter width | counter width × 1.05 (294) | The white inside the 0. Every figure's width follows it |
+| Cap bar height | 0.5 | The middle bars of E, F, H and the joins of B, P, R, as a share of the cap height |
+| Cap spacing | 1.15 | White beside capitals and figures against the lowercase, per unit of height |
+
+The cap-to-lowercase weight relation is the cap weight: cap stem = (stem weight + stem offset) × cap weight. Contrast, the diagonal weight and the curve weight apply as they do for the lowercase.
+
+The Caps group shows when a capital or a figure is selected, or with Show: all. Its values are not in Font or Spacing as well. The filter finds them as usual.
+
+### Departure: capital recipes are code, not data
+
+The lowercase recipes are data (`recipes.ts`). The capital and figure recipes (`src/core/caps.ts`) are short functions over a small kit of placing calls: stem, bar, diagonal, round, bowl, cup, hook, spine. They are code because the parts of a capital are placed from each other: where an N's diagonal meets its stems, where an R's leg leaves its bowl, where the 3's two bowls end on the same line. As data, each of those would need its own rule. The numbers in the recipes are proportions against the H or the 0, and are starting points: a letter offset changes any of them for one letter. Capitals have no alternates yet.
+
+### Constructions worth knowing
+
+- **Bowls of D, P, B and R leave the stem square.** The bowl part is an arch on each side, and its outer edge leaves the stem below the stem's corner, as the n's shoulder does. On a capital that left a notch at the top and bottom of the stem. The kit adds a bar of the bowl's own thickness from inside the stem to the bowl's top and bottom, so the top runs straight off the stem as on a grotesque D. The D has no overshoot for the same reason.
+- **The U's bottom is half an O,** turned a quarter and cut square through its middle, so its ends stand upright under the stems, as thick as the stems. A first version used the bowl part turned a quarter: the joins it hides inside a stem showed outside the U's stems. A cut cannot reach exactly 90 degrees (it keeps 2 degrees inside its quarter), so the ends are a fraction of a unit off level, inside the stems. The cup cannot be dragged in the editor: a turned part has no edit frame the editor can follow yet.
+- **Diagonals are placed by their corners.** A diagonal's level ends are wider than its weight, and how much wider depends on its slant, which depends on where its ends are. The kit now solves that exactly, so a Z's diagonal ends flush with its bars, a 2's runs into its stem the stem's width, and the feet of A, V, W, X, Y sit where the recipe puts them. Before, they could be a few units off and left small steps.
+- **K:** where the slanted arm is wider across than the stem, it narrows to the stem's width at its foot, so it does not show outside the stem. The leg leaves the middle of the arm.
+- **3:** both bowls are cut square as near their middle as the stroke allows, and placed so their ends meet on one line.
+- **Cuts "as near the end as the stroke allows".** A round cut asked at 85 degrees or more steps back 2 degrees at a time until it fits, instead of reporting a hold. With a tilted stress (humanist) the extreme of the round moves off 90 degrees.
+- **Squat rounds (3, 5):** when a level cut cannot be made, the cut goes square across the stroke, as on the s. That is the shape, not a hold, so it is not reported.
+
+### Spacing
+
+- Each group has its own zone: capitals from the baseline to the cap height, figures to the figure height, each with the same zone overshoot as the lowercase. The target keeps the lowercase's white per unit of height, times Cap spacing.
+- **Side classes:** cap stem left (H B D E F I K L M N P R), cap stem right (H I M N), cap round left (O Q). C and G are narrower rounds than the O and the Q's tail takes white from its right side, so those sides are measured on the letter itself. With them in the class, every pair before a C was 1.3 to 1.8 units tight in the grotesque preset.
+- **Engine precision.** The first full run had a handful of capital pairs 1.5 to 1.6 units off, just past the tolerance. Two causes, both fixed for every glyph, lowercase included:
+  - The advance was rounded once, from the exact right edge. The font then rounds every point, which moves the right edge by up to half a unit, so the right side could end up to a whole unit off. The advance is now set from the right edge as the font will have it. The plan's tolerance assumes this: half a unit per side.
+  - Rows: the engine reads each side on rows across the zone. Where a bar's edge falls between two rows, the white beside it is counted a row too long or too short. Rows went from 160 to 320 per zone, and the capital and figure zones get as many rows per unit of height as the lowercase.
+  - To pay for the extra rows, the row scanner and the side measure were rewritten without an object per crossing. The results are the same, and a full rebuild of all 62 glyphs takes 9.6 ms (median, nothing cached) against the 16 ms budget. It took 13.6 ms before.
+  - **Effect on the lowercase.** Shapes are unchanged. Some advances moved by one unit (five letters in the blank font, 8 to 11 in each preset), and the z by two in the humanist and geometric presets. The phase 5 golden files were rewritten for that, after checking that only advances and left sidebearings changed. In the phase 2 check, nnoonoon from stem 40 to 200, the worst gap is now 1.18 units (stem 180) and the largest spread 1.44 (stem 170), against 0.92 and 1.23 before: still inside the 1.5 tolerance, but a little worse at the heaviest weights. Every pair of the 26 letters is still within it in the blank font and every preset.
+- **The advance is never narrower than the letter's own ink in the zone**, whatever the rounding did (the parameter sweeps caught a V and a W one unit short at a large x-height).
+
+### Glyph names and export
+
+Capitals are named A to Z, figures zero to nine (production names), in the OTF, the UFO and the fontmake release. The UFO file names follow the UFO rule for capitals (`A_.glif`). The cap height goes into OS/2 and the UFO.
+
+### Interface
+
+- The letter grid shows the lowercase, then the capitals in build order (H O first, then by part family), then the figures. It keeps one scale for every cell, from the ascender and descender, so a change to the capitals does not redraw the lowercase cells. A capital taller than the ascender runs into the cell's margin; the editor shows it whole.
+- **Control** fills the strip with `HHxHH OOxOO` for a capital and `00x00 11x11` for a figure.
+- **Overlay (O)** stacks related capitals and figures: H I L E F, O C G Q, D O, P B R, N M H, V A W Y, X K Z, U H, S O, J U, T I, 0 O, 6 9, 3 8, 2 7, 1 4, 5 6.
+- **The proof** starts a word with a capital every ninth word and puts a number (a year, a count) every thirteenth, once the capitals and figures exist. There is no punctuation yet, so there are no full stops.
+- **The print proof** adds A to Z and 0 to 9 at 32 pt and a line of capitals at 24 pt.
+- The header says Phase 7.
+
+### Phase 1 to 6 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/letters.test.ts` (phase 1): the table of what each parameter redraws gains the seven new parameters (cap and figure height move the metrics; the rest touch neither n nor o). The export test expects the capitals and figures after a to z in the glyph list.
+- `tests/app.test.ts` (phase 1): the grid has 62 cells, not 26. With Show: all, the panel lists the Caps group after Traits, so the expected order of rows moves the capital values there.
+- `tests/app-letters.test.ts` (phase 3): the grid order includes the capitals and figures. The changed-letter marks are compared with every glyph the model says moved, not only the lowercase: their spacing follows the n too.
+- `tests/app-presets.test.ts` (phase 5): the grid holds 0 to 9, A to Z and a to z.
+- `tests/app-spacing.test.ts` (phase 2): the proof may use every glyph that exists, now including capitals and figures. The check is the same: no glyph that does not exist.
+- `tests/golden/*.json` (phase 5): rewritten for the spacing changes above. Outlines unchanged.
+- `tests/perf.test.ts`: the log line counts glyphs. The budget and the checks are unchanged, and now cover all 62 glyphs.
+- In `tests/caps.test.ts`, written this phase, one check was wrong before it ever passed: it expected the figures to stay put when the cap height moves. They follow it by design (lining figures). The check now tests both: they follow by default, and stay put once the figure height is set on its own.
+- New: `tests/caps.test.ts` (existence, soundness, heights, weight relation, widths, export names, sweeps, golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure sections of `tests/spacing-even.test.ts`, `tests/app-caps.test.ts`.
+
+### For review by eye
+
+Renders are in `build/review/`: `phase7-caps-<preset>.png` (A to Z, 0 to 9 and words, every preset), `phase7-proof-12-72.png` (each preset at 72 and 12 pt, built as OTFs), and `phase7-app-*.png`.
+
+- **Read the proof at your brief's size** with capitals and figures: do capitals sit evenly beside the lowercase (Hamburg, Oslo), and do figures sit evenly in a run (1904, 2026)?
+- **Cap weight**: whether H looks as heavy as n beside it at 1.08.
+- **The figures' shapes** are the least settled: the 1's flag, the 2 (a hook, a short upright stem, a diagonal), the 4, the 6 and 9 (a round with a hook), the 7. Say which ones you want changed.
+- **G, J, K, Q, R, S**: G's bar, J's hook depth, the K's narrowed arm foot, Q's tail, R's leg, and S (the lowercase spine at cap size, which can look stiff in the grotesque preset).
+- **Bowls of B, D, P, R** now leave the stem square. Whether you want that in the humanist preset too, or a curved join.
+- **C and G width** against the O: their counters are 1.04 and 1.08 times the cap counter times the round ratio, the O's 1.1, so they are a little narrower.
+- **Drag a node on a capital** in the editor: the parts are shared, so dragging an H stem node edits the stem part everywhere, as on the lowercase. The U's cup is the one part that cannot be dragged.
+- **Spacing of the heaviest lowercase**: the nnoonoon gaps at stem 170 to 190 moved closer to the tolerance (see Spacing above).
+- **Phase 5 and 6 lists** are still open.

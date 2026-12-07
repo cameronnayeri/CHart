@@ -38,6 +38,11 @@ export interface ParamDef {
   step: number;
   /** Shown without the All toggle. */
   defaultView: boolean;
+  /**
+   * Phase 7: a parameter of the capitals and figures. The panel shows these in their own
+   * Caps group when a capital or a figure is selected. They are Font or Spacing level.
+   */
+  caps?: true;
 }
 
 export const PART_TYPES: PartType[] = ['stem', 'arch', 'round', 'crossbar', 'bowl', 'hook', 'diagonal', 'spine', 'dot'];
@@ -102,6 +107,42 @@ export const SCHEMA: ParamDef[] = [
     id: 'proportion.roundRatio', group: 'Font', label: 'Round ratio', unit: 'ratio',
     help: 'Width of the o counter relative to the n counter.',
     default: 1.14, soft: [0.8, 1.5], step: 0.01, defaultView: false,
+  },
+
+  // ---------- 1. Font: capitals and figures (phase 7) ----------
+  {
+    id: 'metrics.capHeight', group: 'Font', caps: true, label: 'Cap height', unit: 'units',
+    help: 'Height of the capitals, from the baseline. Rounds pass it by the overshoot.',
+    default: (v) => v('metrics.xHeight') * 1.4, formula: 'x-height × 1.4',
+    soft: [450, 950], step: 1, defaultView: false,
+  },
+  {
+    id: 'metrics.figureHeight', group: 'Font', caps: true, label: 'Figure height', unit: 'units',
+    help: 'Height of the figures 0 to 9. At the cap height they are lining figures.',
+    default: (v) => v('metrics.capHeight'), formula: 'Cap height',
+    soft: [400, 950], step: 1, defaultView: false,
+  },
+  {
+    id: 'weight.capRatio', group: 'Font', caps: true, label: 'Cap weight', unit: 'ratio',
+    help: 'Stem weight of the capitals and figures relative to the lowercase stem. Capitals look lighter than lowercase at the same weight, so they are usually a little heavier.',
+    default: 1.08, soft: [0.9, 1.3], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'proportion.capWidth', group: 'Font', caps: true, label: 'Cap counter width', unit: 'units',
+    help: 'The white between the two stems of the H. Every capital takes its width from it.',
+    default: (v) => v('proportion.counterWidth') * 1.4, formula: 'Counter width × 1.4',
+    soft: [200, 800], step: 1, defaultView: false,
+  },
+  {
+    id: 'proportion.figureWidth', group: 'Font', caps: true, label: 'Figure counter width', unit: 'units',
+    help: 'The white inside the 0 at its widest. Every figure takes its width from it.',
+    default: (v) => v('proportion.counterWidth') * 1.05, formula: 'Counter width × 1.05',
+    soft: [120, 600], step: 1, defaultView: false,
+  },
+  {
+    id: 'proportion.capBar', group: 'Font', caps: true, label: 'Cap bar height', unit: 'ratio',
+    help: 'Height of the middle of the bars of E, F, H, and of the joins of B, P, R, as a share of the cap height. The A bar sits lower.',
+    default: 0.5, soft: [0.4, 0.62], step: 0.01, defaultView: false,
   },
 
   // ---------- 2. Traits ----------
@@ -347,6 +388,11 @@ export const SCHEMA: ParamDef[] = [
     help: 'Width of the space character.',
     default: (v) => v('proportion.counterWidth') * 0.93, formula: 'Counter width × 0.93',
     soft: [100, 500], step: 1, defaultView: false,
+  },
+  {
+    id: 'spacing.capRatio', group: 'Spacing', caps: true, label: 'Cap spacing', unit: 'ratio',
+    help: 'White beside capitals and figures relative to the lowercase, per unit of height. Capitals are usually spaced a little looser.',
+    default: 1.15, soft: [0.8, 1.6], step: 0.01, defaultView: false,
   },
 ];
 

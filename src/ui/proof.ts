@@ -47,15 +47,31 @@ interface Settings {
   text: string | null;
 }
 
-/** A paragraph of words from the built-in list, in a fixed shuffled order. */
+/**
+ * A paragraph of words from the built-in list, in a fixed shuffled order. From phase 7,
+ * when the capitals and figures exist, every few words starts with a capital, as a
+ * sentence or a name would, and now and then a number stands among the words: the proof
+ * shows capitals and figures beside the lowercase. Only glyphs that exist are used (there
+ * is no punctuation yet).
+ */
 export function proofText(letters: string[], count = 90): string {
+  const have = new Set(letters);
   const list = wordsFor(letters);
   if (!list.length) return letters.join('');
   const out: string[] = [];
   let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+  const figures = '0123456789'.split('').every((d) => have.has(d));
   for (let i = 0; i < count; i++) {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    out.push(list[seed % list.length]);
+    if (figures && i % 13 === 7) {
+      // A year, a count or a page number.
+      const n = next();
+      out.push(String(i % 2 ? 1900 + (n % 130) : 2 + (n % 98)));
+      continue;
+    }
+    const word = list[next() % list.length];
+    const cap = word[0].toUpperCase() + word.slice(1);
+    out.push(i % 9 === 0 && have.has(cap[0]) ? cap : word);
   }
   return out.join(' ');
 }
@@ -97,7 +113,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     if (document.activeElement !== els.size) els.size.value = String(pt);
     if (document.activeElement !== els.leading) els.leading.value = settings.leading.toFixed(2);
     // Text: the hand-typed text, or words made of the letters that exist.
-    const letters = getState().model.letters.map((l) => l.name);
+    const letters = getState().model.glyphs.map((l) => l.name);
     const key = letters.join('');
     if (settings.text === null && (key !== lettersKey || !els.text.value)) els.text.value = proofText(letters);
     lettersKey = key;
@@ -194,7 +210,7 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     const name = fontInfoOf(st.project);
     const family = els.text.style.fontFamily;
     const letters = st.model.letters.map((l) => l.name).sort();
-    const text = els.text.value.trim() || proofText(st.model.letters.map((l) => l.name));
+    const text = els.text.value.trim() || proofText(st.model.glyphs.map((l) => l.name));
     const brief = st.project.brief;
     sheet.textContent = '';
     const add = (tag: string, cls: string, content: string, pt?: number) => {
@@ -212,7 +228,11 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     const today = new Date().toISOString().slice(0, 10);
     add('div', 'print-head', `${name.family} ${name.style}  ·  version ${name.version}  ·  ${today}${brief.use ? `  ·  for ${brief.use}` : ''}  ·  read at ${brief.size} pt`);
     add('div', 'print-text print-alphabet', letters.join(''), 40);
+    // Phase 7: the capitals and the figures, each on a line of its own.
+    if (st.model.caps.length) add('div', 'print-text print-alphabet print-caps', st.model.caps.map((l) => l.name).sort().join(''), 32);
+    if (st.model.figures.length) add('div', 'print-text print-alphabet print-figures', st.model.figures.map((l) => l.name).sort().join(''), 32);
     add('div', 'print-text print-words', 'hamburgefonstiv nnoonoon', 28);
+    if (st.model.caps.length) add('div', 'print-text print-words', 'HAMBURGEFONSTIV HHOOHOOH Hamburg 1904', 24);
     add('div', 'print-label', `${brief.size} pt, line spacing ${settings.leading.toFixed(2)}`);
     add('p', 'print-text print-body', text, brief.size);
     // Three smaller and larger sizes beside the brief's, a few lines each, so the page is one page.

@@ -12,12 +12,12 @@ import { diagonal, DIAGONAL_NODES, type DiagonalInput } from './diagonal.ts';
 import { dot, DOT_NODES, type DotInput } from './dot.ts';
 import { spine, SPINE_NODES, type SpineInput } from './spine.ts';
 import { hook, type HookInput } from './hook.ts';
-import { roundC, roundE, archR, cutC, cutE, cutR, ROUND_C_NODES, ROUND_E_NODES, ARCH_R_NODES, type RoundCInput, type RoundEInput, type ArchRInput } from './clip.ts';
+import { roundC, roundE, archR, cutC, cutE, cutR, cutRoundAt, ROUND_C_NODES, ROUND_E_NODES, ARCH_R_NODES, type RoundCInput, type RoundEInput, type ArchRInput } from './clip.ts';
 
 export * from './types.ts';
 export { bowl, diagonal, dot, spine, hook, BOWL_NODES, DIAGONAL_NODES, DOT_NODES, SPINE_NODES };
 export type { BowlInput, DiagonalInput, DotInput, SpineInput, HookInput };
-export { stem, arch, round, crossbar, roundC, roundE, archR, cutC, cutE, cutR, STEM_NODES, ARCH_NODES, ROUND_NODES, CROSSBAR_NODES };
+export { stem, arch, round, crossbar, roundC, roundE, archR, cutC, cutE, cutR, cutRoundAt, STEM_NODES, ARCH_NODES, ROUND_NODES, CROSSBAR_NODES };
 export type { StemInput, ArchInput, RoundInput, CrossbarInput, RoundCInput, RoundEInput, ArchRInput };
 
 export interface PartInputs {

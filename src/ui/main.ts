@@ -243,10 +243,10 @@ function show(project: Project, save: boolean) {
   const before = state.model;
   state.project = project;
   state.model = buildModel(project, cache);
-  state.affected = new Set(state.model.letters.filter((l) => !before.byName[l.name] || signature(before, l.name) !== signature(state.model, l.name)).map((l) => l.name));
+  state.affected = new Set(state.model.glyphs.filter((l) => !before.byName[l.name] || signature(before, l.name) !== signature(state.model, l.name)).map((l) => l.name));
   const rebuild = performance.now() - t0;
   const draw = redraw();
-  const set = state.model.letters.map((l) => l.name).join('') + state.project.brief.size;
+  const set = state.model.glyphs.map((l) => l.name).join('') + state.project.brief.size;
   if (set !== letterSet) {
     letterSet = set;
     proof.layout();

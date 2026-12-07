@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
 import { createApi } from '../server/api.ts';
 import { SCHEMA } from '../src/core/schema.ts';
-import { LETTERS } from '../src/core/assemble.ts';
+import { GLYPHS, LETTERS } from '../src/core/assemble.ts';
 import { repoRoot, tryPlaywright } from './helpers.ts';
 
 const pw = tryPlaywright();
@@ -24,6 +24,15 @@ const errors: string[] = [];
 const canvasData = (id: string) => page.evaluate((cid: string) => (document.getElementById(cid) as HTMLCanvasElement).toDataURL(), id);
 const field = (id: string) => page.locator(`[id="p-${id}"]`);
 const waitForSave = () => page.waitForTimeout(700);
+
+/**
+ * The panel's order: Font and Traits, then (from phase 7) the Caps group with every
+ * capital and figure value, then the parts, then Spacing, each in schema order.
+ */
+const panelOrder = (defs: typeof SCHEMA) => {
+  const rank = (d: (typeof SCHEMA)[number]) => (d.caps ? 1 : d.part ? 2 : d.group === 'Spacing' ? 3 : 0);
+  return defs.map((d, i) => [d, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([d]) => d);
+};
 
 describe.skipIf(!pw)('the app in a browser', () => {
   beforeAll(async () => {
@@ -53,7 +62,7 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it('opens on the n with the default parameters, the word strip and both letters', async () => {
     expect(await page.locator('.row').count()).toBe(SCHEMA.filter((d) => d.defaultView).length);
     expect(await page.inputValue('#strip-text')).toBe('nnoonon');
-    expect(await page.locator('.cell').count()).toBe(LETTERS.length); // phase 1 had n and o
+    expect(await page.locator('.cell').count()).toBe(GLYPHS.length); // phase 1 had n and o; phase 7 added capitals and figures
     expect(await page.locator('.cell.selected').getAttribute('data-letter')).toBe('n');
     expect(await page.textContent('#status-left')).toContain('width 448');
     expect(errors).toEqual([]);
@@ -124,10 +133,10 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it('shows every parameter with Show: all, and the parts of the selected letter', async () => {
     await page.click('#show-all');
     const ids = (await page.locator('.row').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.id))) as string[];
-    expect(ids).toEqual(SCHEMA.filter((d) => !d.part || d.part === 'stem' || d.part === 'arch').map((d) => d.id)); // the parts the n reads
+    expect(ids).toEqual(panelOrder(SCHEMA.filter((d) => !d.part || d.part === 'stem' || d.part === 'arch')).map((d) => d.id)); // the parts the n reads
     await page.click('[data-letter="o"]');
     const forO = (await page.locator('.row').evaluateAll((els: HTMLElement[]) => els.map((e) => e.dataset.id))) as string[];
-    expect(forO).toEqual(SCHEMA.filter((d) => !d.part || d.part === 'round').map((d) => d.id));
+    expect(forO).toEqual(panelOrder(SCHEMA.filter((d) => !d.part || d.part === 'round')).map((d) => d.id));
     // A part parameter shows what it inherits: the o counter follows the font's counter width.
     await field('proportion.counterWidth').fill('300');
     expect(await field('round.width').inputValue()).toBe('342');

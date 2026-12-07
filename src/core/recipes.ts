@@ -20,6 +20,7 @@
 // letter in `letters.<letter>.recipe`.
 
 import type { PartType } from './schema.ts';
+import { CAP_OVERLAY_GROUPS } from './caps.ts';
 
 export type Line = 'baseline' | 'xHeight' | 'ascender' | 'descender';
 
@@ -147,6 +148,8 @@ export const OVERLAY_GROUPS: string[][] = [
 
 /** The overlay for a letter: its group, itself first, keeping only letters that exist. */
 export function overlayFor(letter: string, exists: (l: string) => boolean): string[] {
-  const group = OVERLAY_GROUPS.find((g) => g[0] === letter) ?? OVERLAY_GROUPS.find((g) => g.includes(letter)) ?? [letter];
+  // Phase 7: the capitals and figures have their own groups (caps.ts).
+  const groups = [...OVERLAY_GROUPS, ...CAP_OVERLAY_GROUPS];
+  const group = groups.find((g) => g[0] === letter) ?? groups.find((g) => g.includes(letter)) ?? [letter];
   return [letter, ...group.filter((l) => l !== letter)].filter(exists);
 }

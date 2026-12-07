@@ -69,7 +69,13 @@ export function wordsFor(letters: Iterable<string>): string[] {
   return WORDS.filter((w) => [...w].every((c) => have.has(c)));
 }
 
-/** The control string for a letter: nnxnn ooxoo with x replaced (PLAN.md, "Working with it"). */
+/**
+ * The control string for a letter: nnxnn ooxoo with x replaced (PLAN.md, "Working with
+ * it"). A capital sits between capitals, HHxHH OOxOO, and a figure between figures,
+ * 00x00 11x11 (phase 7).
+ */
 export function controlString(letter: string): string {
+  if (/^[A-Z]$/.test(letter)) return `HH${letter}HH OO${letter}OO`;
+  if (/^[0-9]$/.test(letter)) return `00${letter}00 11${letter}11`;
   return `nn${letter}nn oo${letter}oo`;
 }

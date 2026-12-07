@@ -230,3 +230,58 @@ describe.each(PAIR_CASES)('every pair of letters at the default weight, in %s', 
     expect(off).toEqual([]);
   });
 });
+
+// Phase 7: capitals and figures, each in its own zone (baseline to cap height, baseline
+// to figure height), measured the same independent way. Their ideal gap is the
+// lowercase one scaled by the cap spacing ratio: per unit of height, capitals and
+// figures get that much more white than the lowercase.
+describe.each(PAIR_CASES)('capitals and figures at the default weight, in %s', (_, project) => {
+  let font: Font, model: Model, lowerIdeal = 0;
+  const r = createResolver(project);
+  beforeAll(async () => {
+    const engine = await nodeEngine();
+    model = buildModel(project);
+    font = parse(buildOtf(toFontSource(model), engine));
+    const { bottom, top } = model.spacing.zone;
+    lowerIdeal = (2 * r.get('spacing.spaceRatio') * nCounterByBooleans(glyphShape(font, 'n'), model.metrics.xHeight, engine)) / (top - bottom);
+  });
+
+  const check = (names: string[], top: number) => {
+    const over = r.get('spacing.zoneOvershoot');
+    const bottom = -over, H = top + over - bottom;
+    const prof = Object.fromEntries(names.map((n) => [n, profile(glyphShape(font, n), bottom, top + over)]));
+    const ideal = lowerIdeal * r.get('spacing.capRatio');
+    const off: string[] = [];
+    for (const a of names) {
+      for (const b of names) {
+        const g = gapArea(prof[a], 0, prof[b], font.charToGlyph(a).advanceWidth!, model.spacing.depth) / H;
+        if (Math.abs(g - ideal) > GAP_TOLERANCE) off.push(`${a}${b} ${(g - ideal).toFixed(2)}`);
+      }
+    }
+    { const all: number[] = []; const side: Record<string, number[]> = {};
+      for (const a of names) for (const b of names) { const g = gapArea(prof[a], 0, prof[b], font.charToGlyph(a).advanceWidth!, model.spacing.depth) / H - ideal; all.push(g); (side['R'+a] ??= []).push(g); (side['L'+b] ??= []).push(g); }
+      const mean = all.reduce((x, y) => x + y, 0) / all.length;
+      console.log(_, names[0], 'mean', mean.toFixed(2), 'off', off.length, Object.entries(side).map(([k, v]) => k + ':' + (v.reduce((x, y) => x + y, 0) / v.length).toFixed(2)).filter(x=>Math.abs(+x.split(':')[1])>0.6).join(' ')); }
+    return off;
+  };
+
+  it(`keeps every pair of capitals within ${GAP_TOLERANCE} units of the ideal gap, in the cap zone`, () => {
+    expect(check([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'], r.get('metrics.capHeight'))).toEqual([]);
+  });
+
+  it(`keeps every pair of figures within ${GAP_TOLERANCE} units of the ideal gap, in the figure zone`, () => {
+    expect(check([...'0123456789'], r.get('metrics.figureHeight'))).toEqual([]);
+  });
+
+  it('puts capitals on the lowercase scale: the gap between H and n is halfway between HH and nn', () => {
+    const { bottom, top } = model.spacing.zone;
+    const H = top - bottom;
+    const prof = { H: profile(glyphShape(font, 'H'), bottom, top), n: profile(glyphShape(font, 'n'), bottom, top) };
+    const adv = (c: string) => font.charToGlyph(c).advanceWidth!;
+    const g = (a: 'H' | 'n', b: 'H' | 'n') => gapArea(prof[a], 0, prof[b], adv(a), model.spacing.depth) / H;
+    expect(Math.abs(g('H', 'n') - (g('H', 'H') + g('n', 'n')) / 2)).toBeLessThanOrEqual(GAP_TOLERANCE);
+    expect(Math.abs(g('n', 'H') - (g('H', 'H') + g('n', 'n')) / 2)).toBeLessThanOrEqual(GAP_TOLERANCE);
+    // And the HH gap, in the x-height band, is the cap ideal: straight sides hold the same white all the way up.
+    expect(Math.abs(g('H', 'H') - lowerIdeal * r.get('spacing.capRatio'))).toBeLessThanOrEqual(GAP_TOLERANCE);
+  });
+});

@@ -12,7 +12,7 @@ import { PART_INFO } from '../core/parts/index.ts';
 import { ALTERNATES } from '../core/recipes.ts';
 import { type FontInfoKey, FONT_INFO_DEFAULTS, fontInfoOf, namingProblems } from '../core/naming.ts';
 import type { Side } from '../core/spacing.ts';
-import type { Letter } from '../core/assemble.ts';
+import { type Letter, groupOf } from '../core/assemble.ts';
 import type { State } from './state.ts';
 
 export interface PanelActions {
@@ -352,10 +352,19 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       if (Number.isFinite(n) && n > 0) actions.setBrief({ size: n });
     }));
     const visible = (d: ParamDef) => state.showAll || d.defaultView;
+    // The capitals' and figures' values have a group of their own (phase 7), shown for a
+    // capital or a figure, or with Show all; they stay out of Font and Spacing.
     for (const g of ['Font', 'Traits'] as const) {
-      const defs = SCHEMA.filter((d) => d.group === g && visible(d));
+      const defs = SCHEMA.filter((d) => d.group === g && !d.caps && visible(d));
       if (!defs.length) continue;
       group(g);
+      for (const d of defs) rows.push(makeRow(d));
+    }
+    const capsShown = state.showAll || groupOf(state.selected) !== 'lower';
+    if (capsShown) {
+      // The cap spacing ratio is font-wide spacing, so like the Spacing group it is shown only with Edit set to all.
+      const defs = SCHEMA.filter((d) => d.caps && (d.group !== 'Spacing' || state.scope === 'all'));
+      group('Caps', 'Capitals and figures: their heights, stem weight against the lowercase, widths, bar height and spacing.');
       for (const d of defs) rows.push(makeRow(d));
     }
     for (const part of partTypes as PartType[]) {
@@ -369,7 +378,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     }
     // Spacing values are font-wide (the engine measures sides by class), so they have
     // no letter scope. The sides of the selected letter are per letter already.
-    const spacing = SCHEMA.filter((d) => d.group === 'Spacing' && visible(d));
+    const spacing = SCHEMA.filter((d) => d.group === 'Spacing' && !d.caps && visible(d));
     if (spacing.length && state.scope === 'all') {
       group('Spacing');
       for (const d of spacing) rows.push(makeRow(d));
