@@ -4,6 +4,7 @@
 
 import { type PartType, FONT_SECTIONS, PART_TYPES, SCHEMA, hasParam, paramDef, splitId } from './schema.ts';
 import { type Side, SIDE_CLASSES, sideClassOf } from './spacing.ts';
+import { ALTERNATES } from './recipes.ts';
 
 const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
@@ -237,7 +238,7 @@ export function countChanges(p: Project): number {
   let n = 0;
   for (const def of SCHEMA) if (storedValue(p, def.id) !== undefined) n++;
   for (const part of Object.values(p.parts)) n += Object.keys(part?.nodes ?? {}).length;
-  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length;
+  for (const l of Object.values(p.letters)) n += Object.keys(l.offsets ?? {}).length + Object.keys(l.spacing ?? {}).length + Object.keys(l.nodes ?? {}).length + (l.recipe ? 1 : 0);
   n += Object.keys(p.sideClasses ?? {}).length;
   return n;
 }
@@ -311,6 +312,21 @@ export function resetPartShape(p: Project, part: PartType): Project {
 /** Everything one letter carries (offsets, hand edits, spacing offsets), removed. */
 export function resetLetter(p: Project, letter: string): Project {
   const next = cloneProject(p);
+  // The chosen construction is a choice, not an edit: it stays (phase 5).
+  const recipe = next.letters[letter]?.recipe;
   delete next.letters[letter];
+  if (recipe) next.letters[letter] = { recipe };
+  return next;
+}
+
+/** Choose a letter's construction (PLAN.md, "Alternates"). The default choice is stored as nothing. */
+export function storeRecipe(p: Project, letter: string, choice: string | undefined): Project {
+  const alt = ALTERNATES[letter];
+  if (choice !== undefined && !alt?.names.includes(choice)) throw new Error(`${letter} has no alternate called ${choice}`);
+  const next = cloneProject(p);
+  const data = (next.letters[letter] ??= {});
+  if (choice === undefined || choice === alt.names[0]) delete data.recipe;
+  else data.recipe = choice;
+  if (!Object.keys(data).length) delete next.letters[letter];
   return next;
 }

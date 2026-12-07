@@ -130,7 +130,11 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
     const lsb = (await app((a) => a.state.model.byName.n.lsb)) as number;
     expect(await page.inputValue('#s-left')).toBe(String(lsb));
     await page.click('[data-letter="o"]');
-    expect(await page.locator('.group', { hasText: 'Sides of o' }).textContent()).toContain('Right: round (o b p)');
+    // Phase 5: the bowls of b and p are built from arches, so the o's right side is its own
+    // (DECISIONS.md, phase 5).
+    expect(await page.locator('.group', { hasText: 'Sides of o' }).textContent()).toContain('Right: unique');
+    await page.click('[data-letter="b"]');
+    expect(await page.locator('.group', { hasText: 'Sides of b' }).textContent()).toContain('Right: bowl (b p)');
     await page.click('[data-letter="n"]');
   });
 
@@ -152,30 +156,31 @@ describe.skipIf(!pw)('spacing and the proof in a browser', () => {
     expect(await app((a) => a.state.model.byName.n.lsb)).toBe(before[0] + cls);
     expect(await app((a) => a.state.model.byName.o.lsb)).toBe(before[1]);
 
-    // Alt-drag the right side of the first o outward: the o only.
-    p = await sidePoint(2, 'right');
+    // Alt-drag the right side of the first n outward: the n only. (Until phase 5 this was
+    // the o's right side; that side is the o's own now, so it has no class to leave.)
+    p = await sidePoint(0, 'right');
     await page.keyboard.down('Alt');
     await page.mouse.move(p.x, p.y);
     await page.mouse.down();
     await page.mouse.move(p.x + 30 * scale, p.y, { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up('Alt');
-    const own = (await app((a) => a.state.project.letters.o?.spacing?.right)) as number;
+    const own = (await app((a) => a.state.project.letters.n?.spacing?.right)) as number;
     expect(Math.abs(own - 30)).toBeLessThanOrEqual(px);
-    expect(await app((a) => a.state.project.sideClasses?.['round-right'])).toBeUndefined();
+    expect(await app((a) => a.state.project.sideClasses?.['arch-right'])).toBeUndefined();
 
     // Both show in the panel; the letter-only offset gets its own row.
-    await page.click('[data-letter="o"]');
+    await page.click('[data-letter="n"]');
     expect(await page.locator('.siderow').count()).toBe(3);
     await page.waitForTimeout(700);
-    expect(project().letters.o.spacing.right).toBe(own);
+    expect(project().letters.n.spacing.right).toBe(own);
 
     // Double-click resets a side; Alt+double-click resets the letter-only offset.
-    p = await sidePoint(2, 'right');
+    p = await sidePoint(0, 'right');
     await page.keyboard.down('Alt');
     await page.mouse.dblclick(p.x, p.y);
     await page.keyboard.up('Alt');
-    expect(await app((a) => a.state.project.letters.o)).toBeUndefined();
+    expect(await app((a) => a.state.project.letters.n)).toBeUndefined();
     p = await sidePoint(1, 'left');
     await page.mouse.dblclick(p.x, p.y);
     expect(await app((a) => a.state.project.sideClasses)).toBeUndefined();

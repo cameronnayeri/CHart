@@ -9,7 +9,7 @@ import {
   SIDE_CLASSES, autoSidebearing, counterArea, measureSide, scanRows, sideClassOf,
 } from '../src/core/spacing.ts';
 import { buildModel, toFontSource } from '../src/core/assemble.ts';
-import { defaultProject, storeSideOffset, countChanges } from '../src/core/project.ts';
+import { defaultProject, storeSideOffset, countChanges, storeLetterOffset, storeRecipe } from '../src/core/project.ts';
 import { createResolver, setValue } from '../src/core/resolve.ts';
 import { parse } from 'opentype.js';
 import { buildOtf } from '../src/core/otf.ts';
@@ -117,8 +117,12 @@ describe('side classes', () => {
     expect(sideClassOf('h', 'left').members).toEqual(['h', 'b', 'k', 'l']);
     expect(sideClassOf('n', 'right').members).toEqual(['n', 'm', 'h']);
     expect(sideClassOf('u', 'right').members).toEqual(['i', 'l', 'd', 'q', 'u']);
-    expect(sideClassOf('o', 'left').members).toEqual(['o', 'c', 'e', 'd', 'q']);
-    expect(sideClassOf('o', 'right').members).toEqual(['o', 'b', 'p']);
+    // Phase 5: the bowls of b d p q are built from arches, not from the o, so they share
+    // among themselves (DECISIONS.md, phase 5).
+    expect(sideClassOf('o', 'left').members).toEqual(['o', 'c', 'e']);
+    expect(sideClassOf('o', 'right').members).toEqual(['o']);
+    expect(sideClassOf('d', 'left').members).toEqual(['d', 'q']);
+    expect(sideClassOf('b', 'right').members).toEqual(['b', 'p']);
     for (const unique of ['a', 's', 'f', 't', 'g', 'v', 'w', 'x', 'y', 'z']) {
       expect(sideClassOf(unique, 'left').members).toEqual([unique]);
       expect(sideClassOf(unique, 'right').members).toEqual([unique]);
@@ -199,6 +203,20 @@ describe('spacing in the model', () => {
     expect(countChanges(p)).toBe(2);
     p = storeSideOffset(storeSideOffset(p, 'class', 'n', 'left', undefined), 'letter', 'n', 'left', undefined);
     expect(p).toEqual(defaultProject());
+  });
+
+  it('measures a letter that carries its own shape on itself, and still applies its class offset (phase 5)', () => {
+    expect(base.byName.m.sides.right.measuredOn).toBe('n');
+    let p = storeLetterOffset(defaultProject(), 'm', 'arch.width', -60);
+    p = storeSideOffset(p, 'class', 'n', 'right', 4);
+    const m = buildModel(p);
+    expect(m.byName.m.sides.right.measuredOn).toBe('m');
+    expect(m.byName.m.sides.right.classOffset).toBe(4);
+    expect(m.byName.h.sides.right.measuredOn).toBe('n');
+    // Another construction: the tailed l's right side is a hook, not a stem.
+    const l = buildModel(storeRecipe(defaultProject(), 'l', 'tailed'));
+    expect(l.byName.l.sides.right.measuredOn).toBe('l');
+    expect(l.byName.l.sides.right.auto).not.toBeCloseTo(base.byName.l.sides.right.auto, 0);
   });
 
   it('stores a unique side\'s offset on the letter, since its class has one member', () => {

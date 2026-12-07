@@ -9,8 +9,9 @@ import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
 import {
   type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeLetterOffset, storeNodeDelta, storeSideOffset,
-  resetLetter, resetPartShape,
+  resetLetter, storeRecipe, resetPartShape,
 } from '../core/project.ts';
+import { PRESETS, presetProject } from '../core/presets.ts';
 import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo, serializeHistory, undo } from '../core/history.ts';
 import type { PartType } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
@@ -116,6 +117,7 @@ const panel = createPanel($('rows'), {
   resetSide: (side, scope) => update(storeSideOffset(state.project, scope, state.selected, side, undefined)),
   resetShape: (part: PartType) => update(resetPartShape(state.project, part)),
   resetWholeLetter: () => update(resetLetter(state.project, state.selected)),
+  setRecipe: (choice) => update(storeRecipe(state.project, state.selected, choice)),
   begin: () => beginGesture(),
   end: () => endGesture(),
 });
@@ -393,6 +395,25 @@ resetButton.addEventListener('click', () => {
   defaultsAfterReset = fresh;
   resetButton.textContent = 'Undo reset';
   update(fresh);
+});
+
+// New from a preset (phase 5): one step of undo, like any other change. The brief stays.
+const presetSelect = $<HTMLSelectElement>('preset');
+presetSelect.add(new Option('New from…', ''));
+presetSelect.add(new Option('Blank', 'blank'));
+for (const p of PRESETS) {
+  const o = new Option(p.label, p.id);
+  o.title = p.description;
+  presetSelect.add(o);
+}
+presetSelect.addEventListener('change', () => {
+  const id = presetSelect.value;
+  presetSelect.value = '';
+  if (!id) return;
+  forgetReset();
+  const fresh = id === 'blank' ? defaultProject() : presetProject(id);
+  update({ ...fresh, brief: state.project.brief });
+  statusLeft.textContent = id === 'blank' ? 'New blank font. Undo brings back the one before.' : `New font from the ${PRESETS.find((p) => p.id === id)!.label.toLowerCase()} preset. Undo brings back the one before.`;
 });
 
 type Theme = 'system' | 'light' | 'dark';

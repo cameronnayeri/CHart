@@ -58,8 +58,13 @@ export const SIDE_CLASSES: SideClass[] = [
   { id: 'ascstem-left', side: 'left', label: 'ascender stem', members: ['h', 'b', 'k', 'l'] },
   { id: 'stem-right', side: 'right', label: 'stem', members: ['i', 'l', 'd', 'q', 'u'] },
   { id: 'arch-right', side: 'right', label: 'arch landing', members: ['n', 'm', 'h'] },
-  { id: 'round-left', side: 'left', label: 'round', members: ['o', 'c', 'e', 'd', 'q'] },
-  { id: 'round-right', side: 'right', label: 'round', members: ['o', 'b', 'p'] },
+  // The plan shares the o's sides with the bowls of b d p q. The bowl is built from two
+  // arches, not from the o (phase 5), and holds about 2 units more white, so the bowls
+  // share among themselves instead (see DECISIONS.md).
+  { id: 'round-left', side: 'left', label: 'round', members: ['o', 'c', 'e'] },
+  { id: 'round-right', side: 'right', label: 'round', members: ['o'] },
+  { id: 'bowl-left', side: 'left', label: 'bowl', members: ['d', 'q'] },
+  { id: 'bowl-right', side: 'right', label: 'bowl', members: ['b', 'p'] },
 ];
 
 /** The class of one side of a letter. A side in no shared class is a class of one. */

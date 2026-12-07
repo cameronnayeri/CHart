@@ -102,12 +102,21 @@ export function checkPart(shape: PartShape): string[] {
   return problems;
 }
 
-/** Bounding numbers that must hold for a letter built from sound parts. */
-export function checkLetter(l: { name: string; contours: Shape; advance: number; lsb: number; rsb: number; width: number }): string[] {
+/**
+ * Bounding numbers that must hold for a letter built from sound parts.
+ * From phase 5 the advance is checked against the letter's width inside the spacing
+ * zone (baseline to x-height), when the letter has spacing measures: a j's hook reaches
+ * under the letter before it and an f's under the letter after, as in any font.
+ */
+export function checkLetter(l: {
+  name: string; contours: Shape; advance: number; lsb: number; rsb: number; width: number;
+  sides?: { left: { measure: { extreme: number } }; right: { measure: { extreme: number } } };
+}): string[] {
   const problems: string[] = [];
   for (const v of [l.advance, l.lsb, l.rsb, l.width]) if (!Number.isFinite(v)) problems.push(`${l.name}: a metric is not finite`);
   if (!(l.width > 0)) problems.push(`${l.name}: no width`);
-  if (!(l.advance >= l.width)) problems.push(`${l.name}: advance is narrower than the letter`);
+  const inZone = l.sides ? l.sides.right.measure.extreme - l.sides.left.measure.extreme : l.width;
+  if (!(l.advance >= inZone - 1e-6)) problems.push(`${l.name}: advance is narrower than the letter`);
   return problems;
 }
 

@@ -4,8 +4,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  arch, round, stem, crossbar, roundC, roundE, archR, nodeNames,
+  arch, round, stem, crossbar, roundC, roundE, archR, bowl, diagonal, dot, spine, nodeNames,
   type ArchInput, type RoundInput, type StemInput, type CrossbarInput, type RoundCInput, type RoundEInput, type ArchRInput,
+  type BowlInput, type DiagonalInput, type DotInput, type SpineInput, type HookInput, hook,
 } from '../src/core/parts/index.ts';
 import { bounds, shapeArea } from '../src/core/geometry.ts';
 import { checkPart, rng, strokeThickness, MIN_STROKE } from './part-checks.ts';
@@ -109,6 +110,41 @@ suite('crossbar generator', crossbar, CROSSBAR, CROSSBAR_RANGE);
 suite('c: round clipped at the aperture', roundC, ROUND_C, { ...ROUND_RANGE, ...CUT_RANGE });
 suite('e: round clipped under the bar and at the aperture', roundE, ROUND_E, { ...ROUND_RANGE, ...CUT_RANGE, barBottom: [230, 330] });
 suite('r: arch clipped with a terminal', archR, ARCH_R, { ...ARCH_RANGE, reach: [0.05, 0.7], terminalAngle: [-20, 80] });
+
+// Phase 5: the bowl, hook, diagonal, dot and spine. Defaults are the inputs the b, t, v,
+// i and s get at the default project.
+const BOWL: BowlInput = {
+  xHeight: 500, overshoot: 10, stem: 84, counter: 300, side: 89, thin: 74, apexShift: 0.06, tension: 0.15, agreement: 0, stress: 0,
+  topJoin: 0.24, bottomJoin: 0.24, joinThinning: 0.4,
+};
+const BOWL_RANGE: Record<keyof BowlInput, [number, number]> = {
+  xHeight: [200, 650], overshoot: [0, 30], stem: [20, 240], counter: [80, 700], side: [20, 300], thin: [6, 264], apexShift: [-0.2, 0.3],
+  tension: [0, 1], agreement: [-1, 1], stress: [-30, 30], topJoin: [0.05, 0.6], bottomJoin: [0.05, 0.6], joinThinning: [0, 0.8],
+};
+const DIAGONAL: DiagonalInput = { x0: 228, y0: 0, x1: 42, y1: 500, weightBottom: 60, weightTop: 77 };
+const DIAGONAL_RANGE: Record<keyof DiagonalInput, [number, number]> = {
+  x0: [-200, 600], y0: [-220, 0], x1: [-200, 600], y1: [350, 740], weightBottom: [6, 264], weightTop: [6, 264],
+};
+const DOT: DotInput = { cx: 42, y: 576, size: 97, roundness: 1 };
+const DOT_RANGE: Record<keyof DotInput, [number, number]> = { cx: [0, 200], y: [400, 800], size: [10, 300], roundness: [0, 1] };
+const SPINE: SpineInput = {
+  xHeight: 500, overshoot: 10, counter: 230, side: 89, thin: 74, tension: 0.15, agreement: 0, stress: 0, balance: 1.08, slope: 21,
+  aperture: 0.4, terminalAngle: 0,
+};
+const SPINE_RANGE: Record<keyof SpineInput, [number, number]> = {
+  xHeight: [350, 650], overshoot: [0, 30], counter: [80, 600], side: [20, 300], thin: [6, 264], tension: [0, 1], agreement: [-1, 1],
+  stress: [-30, 30], balance: [0.8, 1.4], slope: [-40, 80], aperture: [0.1, 0.9], terminalAngle: [-20, 80],
+};
+const HOOK: HookInput = { depth: 120, overshoot: 10, stem: 84, reach: 140, thin: 74, tension: 0.15, join: 0.6, terminalReach: 0.3, terminalAngle: 0 };
+const HOOK_RANGE: Record<keyof HookInput, [number, number]> = {
+  depth: [40, 260], overshoot: [0, 30], stem: [20, 240], reach: [40, 400], thin: [6, 264], tension: [0, 1], join: [0.3, 0.8],
+  terminalReach: [0.05, 0.7], terminalAngle: [-20, 80],
+};
+suite('bowl generator', bowl, BOWL, BOWL_RANGE);
+suite('hook generator', hook, HOOK, HOOK_RANGE);
+suite('diagonal generator', diagonal, DIAGONAL, DIAGONAL_RANGE);
+suite('dot generator', dot, DOT, DOT_RANGE);
+suite('s: spine generator', spine, SPINE, SPINE_RANGE);
 
 describe('clipped parts', () => {
   it('open the c wider as the aperture rises', () => {

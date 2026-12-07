@@ -16,7 +16,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parse, type Font } from 'opentype.js';
 import { buildModel, toFontSource, type Model } from '../src/core/assemble.ts';
-import { defaultProject, countChanges } from '../src/core/project.ts';
+import { type Project, defaultProject, countChanges } from '../src/core/project.ts';
+import { PRESETS, presetProject } from '../src/core/presets.ts';
 import { createResolver, setValue } from '../src/core/resolve.ts';
 import { buildOtf } from '../src/core/otf.ts';
 import { GAP_TOLERANCE } from '../src/core/spacing.ts';
@@ -193,8 +194,13 @@ describe('nnoonoon from stem weight 40 to 200', () => {
   });
 
   it('never lets two letters touch', () => {
+    // Inside the zone: from phase 5 a j's hook reaches under the letter before it and an
+    // f's under the letter after, as they should.
     for (const m of models) {
-      for (const l of m.letters) expect(l.advance, `${l.name} at stem ${m.byName.n.parts[0].shape.edges[0].nodes[1].at.x}`).toBeGreaterThan(l.width);
+      for (const l of m.letters) {
+        const inZone = l.sides.right.measure.extreme - l.sides.left.measure.extreme;
+        expect(l.advance, `${l.name} at stem ${m.byName.n.parts[0].shape.edges[0].nodes[1].at.x}`).toBeGreaterThan(inZone);
+      }
     }
   });
 });
@@ -202,16 +208,18 @@ describe('nnoonoon from stem weight 40 to 200', () => {
 // Phase 3: every pair of the letters that exist, at the default weight, measured the same
 // independent way. This is what caught the u: built as the n turned over, its left side
 // is a curve, and sharing the n's stem value left every gap before a u 11 units loose.
-describe('every pair of letters at the default weight', () => {
+// Phase 5: the same for each preset, whose starting offsets change m, r, u, c, t and g.
+const PAIR_CASES: [string, Project][] = [['the blank font', defaultProject()], ...PRESETS.map((p): [string, Project] => [`the ${p.id} preset`, presetProject(p.id)])];
+describe.each(PAIR_CASES)('every pair of letters at the default weight, in %s', (_, project) => {
   it(`keeps every gap within ${GAP_TOLERANCE} units of the ideal gap`, async () => {
     const engine = await nodeEngine();
-    const model = buildModel(defaultProject());
+    const model = buildModel(project);
     const font = parse(buildOtf(toFontSource(model), engine));
     const { bottom, top } = model.spacing.zone;
     const H = top - bottom;
     const names = model.letters.map((l) => l.name);
     const prof = Object.fromEntries(names.map((n) => [n, profile(glyphShape(font, n), bottom, top)]));
-    const ideal = (2 * createResolver(defaultProject()).get('spacing.spaceRatio') * nCounterByBooleans(glyphShape(font, 'n'), model.metrics.xHeight, engine)) / H;
+    const ideal = (2 * createResolver(project).get('spacing.spaceRatio') * nCounterByBooleans(glyphShape(font, 'n'), model.metrics.xHeight, engine)) / H;
     const off: string[] = [];
     for (const a of names) {
       for (const b of names) {

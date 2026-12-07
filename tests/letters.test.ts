@@ -54,6 +54,13 @@ const EFFECT: Record<string, ('n' | 'o' | 'metrics')[]> = {
   'traits.terminalReach': [],
   'crossbar.height': [],
   'crossbar.weight': [],
+  // Phase 5: parameters of the parts of the other eighteen letters.
+  'crossbar.reach': [],
+  'bowl.width': [], 'bowl.topJoin': [], 'bowl.bottomJoin': [], 'bowl.apexShift': [], 'bowl.aHeight': [],
+  'hook.reach': [], 'hook.depth': [], 'hook.join': [],
+  'diagonal.width': [], 'diagonal.weight': [], 'diagonal.vertexThinning': [], 'diagonal.vertexOvershoot': [],
+  'spine.width': [], 'spine.balance': [], 'spine.slope': [],
+  'dot.size': [], 'dot.gap': [], 'dot.roundness': [],
   // Phase 2: spacing moves letters, never their shapes.
   'spacing.spaceRatio': [],
   'spacing.depth': [],

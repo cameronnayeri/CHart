@@ -9,6 +9,7 @@
 import { type ParamDef, type PartType, SCHEMA, decimals } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
 import { PART_INFO } from '../core/parts/index.ts';
+import { ALTERNATES } from '../core/recipes.ts';
 import type { Side } from '../core/spacing.ts';
 import type { Letter } from '../core/assemble.ts';
 import type { State } from './state.ts';
@@ -29,6 +30,8 @@ export interface PanelActions {
   resetShape(part: PartType): void;
   /** Remove everything the selected letter carries: offsets, hand edits, spacing offsets. */
   resetWholeLetter(): void;
+  /** Choose the selected letter's construction (an alternate recipe). */
+  setRecipe(choice: string): void;
   /** A scrub starts and ends: one step of undo. */
   begin(): void;
   end(): void;
@@ -241,7 +244,8 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     const own = (side: Side) => !!letter && letter.sides[side].members.length > 1 && letter.sides[side].letterOffset !== 0;
     const offsets = SCHEMA.filter((d) => state.project.letters[state.selected]?.offsets?.[d.id] !== undefined);
     const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
-    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}`;
+    const recipe = state.project.letters[state.selected]?.recipe ?? '';
+    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}`;
     if (key === built) return;
     built = key;
     const scroll = root.scrollTop;
@@ -283,7 +287,26 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
         nodeEdits ? `${nodeEdits} hand edit${nodeEdits > 1 ? 's' : ''} on ${letter.name} only.` : '',
       ].filter(Boolean).join(' ');
       const title = group(`Letter: ${letter.name}`, about, box);
-      if (own) groupButton(title, 'reset letter', `Remove everything ${letter.name} carries: offsets, hand edits, spacing offsets`, () => actions.resetWholeLetter());
+      // The chosen construction is kept by reset letter, so the button shows only for edits.
+      const carries = own && Object.keys(own).some((k) => k !== 'recipe');
+      if (carries) groupButton(title, 'reset letter', `Remove the offsets, hand edits and spacing offsets ${letter.name} carries. Its construction stays`, () => actions.resetWholeLetter());
+      const alt = ALTERNATES[letter.name];
+      if (alt) {
+        // Alternates (PLAN.md, "Alternates"): which construction this letter uses.
+        const el = document.createElement('div');
+        el.className = 'offset-row recipe-row';
+        const label = document.createElement('label');
+        label.textContent = 'construction';
+        label.htmlFor = 'l-recipe';
+        label.title = `Which recipe ${letter.name} is built from. The first is the default.`;
+        const select = document.createElement('select');
+        select.id = 'l-recipe';
+        alt.names.forEach((name, i) => select.add(new Option(alt.labels[i], name)));
+        select.value = own?.recipe ?? alt.names[0];
+        select.addEventListener('change', () => actions.setRecipe(select.value));
+        el.append(label, select);
+        box.append(el);
+      }
       for (const d of offsets) rows.push(makeRow(d, 'offset', box));
     }
     if (letter) {

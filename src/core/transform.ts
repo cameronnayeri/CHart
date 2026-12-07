@@ -36,3 +36,9 @@ export function mirrorPart(shape: PartShape, axis: number): PartShape {
   const flipped = mapPart(shape, (p) => pt(2 * axis - p.x, p.y));
   return { ...flipped, contours: flipped.contours.map(reverse) };
 }
+
+/** The part turned upside down about the horizontal line y = axis. */
+export function flipPartY(shape: PartShape, axis: number): PartShape {
+  const flipped = mapPart(shape, (p) => pt(p.x, 2 * axis - p.y));
+  return { ...flipped, contours: flipped.contours.map(reverse) };
+}

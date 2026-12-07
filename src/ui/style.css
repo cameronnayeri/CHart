@@ -482,3 +482,30 @@ select {
   padding: 1px 4px;
   max-width: 180px;
 }
+
+/* Phase 5: the preset menu in the header and the construction choice in the Letter group. */
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 1px 4px;
+}
+
+select:hover {
+  border-color: var(--fg);
+}
+
+select:focus-visible {
+  outline: 1px solid var(--select);
+  outline-offset: 0;
+}
+
+.recipe-row label {
+  cursor: default;
+}
+
+.recipe-row select {
+  grid-column: 2 / 5;
+}

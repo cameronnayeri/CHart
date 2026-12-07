@@ -345,6 +345,11 @@ export interface RoundEInput extends RoundCInput {
 
 const apertureAngle = (a: number) => finite(a, 0.4) * 90;
 
+/** A round cut at two angles of its own: `upper` round from the right going up, `lower` going down. */
+export function cutRoundAt(shape: PartShape, upper: number, upperTerminal: number, lower: number, lowerTerminal: number): PartShape {
+  return clipRound(shape, { kind: 'angle', angle: upper, terminal: finite(upperTerminal, 0) }, { kind: 'angle', angle: lower, terminal: finite(lowerTerminal, 0) }, 'c');
+}
+
 /** Cut a round (generated, perhaps hand-edited) into the c. */
 export function cutC(shape: PartShape, aperture: number, terminalAngle: number): PartShape {
   const angle = apertureAngle(aperture);

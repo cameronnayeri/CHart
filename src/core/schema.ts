@@ -13,7 +13,7 @@
 
 export type Unit = 'units' | 'ratio' | 'degrees';
 export type Group = 'Font' | 'Traits' | 'Part' | 'Spacing';
-export type PartType = 'stem' | 'arch' | 'round' | 'crossbar';
+export type PartType = 'stem' | 'arch' | 'round' | 'crossbar' | 'bowl' | 'hook' | 'diagonal' | 'spine' | 'dot';
 
 /** Reads another parameter's resolved value. Formulas may only read levels above their own. */
 export type Read = (id: string) => number;
@@ -40,13 +40,13 @@ export interface ParamDef {
   defaultView: boolean;
 }
 
-export const PART_TYPES: PartType[] = ['stem', 'arch', 'round', 'crossbar'];
+export const PART_TYPES: PartType[] = ['stem', 'arch', 'round', 'crossbar', 'bowl', 'hook', 'diagonal', 'spine', 'dot'];
 
 /**
  * Default space ratio. Chosen so the n keeps the sidebearings phase 1 gave it (a
  * quarter of its counter width on each side) at the default parameters.
  */
-export const SPACE_RATIO = 0.32;
+export const SPACE_RATIO = 0.3;
 
 /** Sections whose values are stored directly on the project, in panel order. */
 export const FONT_SECTIONS = ['metrics', 'weight', 'proportion', 'traits', 'spacing'] as const;
@@ -60,12 +60,12 @@ export const SCHEMA: ParamDef[] = [
   },
   {
     id: 'metrics.ascender', group: 'Font', label: 'Ascender', unit: 'units',
-    help: 'Top of b, d, h, k, l. No letter reaches it yet, so for now it moves the guide and the font metrics.',
+    help: 'Top of b, d, f, h, k, l. The t stops short of it by a starting offset in the presets.',
     default: 740, soft: [600, 900], step: 1, defaultView: true,
   },
   {
     id: 'metrics.descender', group: 'Font', label: 'Descender', unit: 'units',
-    help: 'Bottom of g, j, p, q, y. No letter reaches it yet, so for now it moves the guide and the font metrics.',
+    help: 'Bottom of g, j, p, q, y.',
     default: -220, soft: [-350, -120], step: 1, defaultView: true,
   },
   {
@@ -212,6 +212,120 @@ export const SCHEMA: ParamDef[] = [
     default: 1, soft: [0.6, 1.4], step: 0.01, defaultView: false,
   },
 
+  {
+    id: 'crossbar.reach', group: 'Part', part: 'crossbar', label: 'Reach', unit: 'units',
+    help: 'How far the bar of f and t runs right of the stem. It runs a little under half as far to the left.',
+    default: (v) => v('proportion.counterWidth') * 0.55, formula: 'Counter width × 0.55',
+    soft: [60, 400], step: 1, defaultView: false,
+  },
+
+  // ---------- 3. Part: bowl (phase 5) ----------
+  {
+    id: 'bowl.width', group: 'Part', part: 'bowl', label: 'Counter width', unit: 'units',
+    help: 'The white inside the bowl of b, d, p, q at its widest. Slightly narrower than the o.',
+    default: (v) => v('proportion.counterWidth') * v('proportion.roundRatio') * 0.94, formula: 'Counter width × Round ratio × 0.94',
+    soft: [80, 700], step: 1, defaultView: false,
+  },
+  {
+    id: 'bowl.topJoin', group: 'Part', part: 'bowl', label: 'Top join', unit: 'ratio',
+    help: 'How far down the stem the bowl leaves it at the top, as a share of the bowl height.',
+    default: (v) => v('traits.joinDepth'), formula: 'Join depth', soft: [0.05, 0.6], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'bowl.bottomJoin', group: 'Part', part: 'bowl', label: 'Bottom join', unit: 'ratio',
+    help: 'How far up the stem the bowl meets it at the bottom, as a share of the bowl height.',
+    default: (v) => v('traits.joinDepth'), formula: 'Join depth', soft: [0.05, 0.6], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'bowl.apexShift', group: 'Part', part: 'bowl', label: 'Apex shift', unit: 'ratio',
+    help: 'Where the top and bottom of the bowl sit. 0 is the middle of the counter, positive moves them away from the stem.',
+    default: 0.06, soft: [-0.2, 0.3], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'bowl.aHeight', group: 'Part', part: 'bowl', label: 'a bowl height', unit: 'ratio',
+    help: 'Height of the small bowl of the double-storey a, as a share of the x-height.',
+    default: 0.56, soft: [0.4, 0.7], step: 0.01, defaultView: false,
+  },
+
+  // ---------- 3. Part: hook (phase 5) ----------
+  {
+    id: 'hook.reach', group: 'Part', part: 'hook', label: 'Reach', unit: 'units',
+    help: 'How far the terminal reaches past the far side of the stem.',
+    default: (v) => v('proportion.counterWidth') * 0.5, formula: 'Counter width × 0.5',
+    soft: [40, 400], step: 1, defaultView: false,
+  },
+  {
+    id: 'hook.depth', group: 'Part', part: 'hook', label: 'Depth', unit: 'units',
+    help: 'How far the outer edge runs along the stem, from the line, before it curls away: the size of the outer corner.',
+    default: (v) => v('metrics.xHeight') * 0.24, formula: 'x-height × 0.24',
+    soft: [40, 260], step: 1, defaultView: false,
+  },
+  {
+    id: 'hook.join', group: 'Part', part: 'hook', label: 'Join', unit: 'ratio',
+    help: 'How far below the inside of the curl the inner edge meets the stem, as a share of the depth. Larger is a rounder inner corner.',
+    default: 0.6, soft: [0.3, 0.8], step: 0.01, defaultView: false,
+  },
+
+  // ---------- 3. Part: diagonal (phase 5) ----------
+  {
+    id: 'diagonal.width', group: 'Part', part: 'diagonal', label: 'Width', unit: 'units',
+    help: 'Width of the v across its top. w, x, y, z and k take their widths from it.',
+    default: (v) => (v('proportion.counterWidth') + 2 * v('weight.stem')) * 1.02, formula: '(Counter width + 2 × Stem weight) × 1.02',
+    soft: [200, 900], step: 1, defaultView: false,
+  },
+  {
+    id: 'diagonal.weight', group: 'Part', part: 'diagonal', label: 'Weight', unit: 'ratio',
+    help: 'Thickness of diagonal strokes relative to the stem weight. Diagonals look heavier than stems of the same weight.',
+    default: 0.92, soft: [0.6, 1.2], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'diagonal.vertexThinning', group: 'Part', part: 'diagonal', label: 'Vertex thinning', unit: 'ratio',
+    help: 'How much strokes thin where they meet at a point (v, w, y), so the join does not clot.',
+    default: 0.22, soft: [0, 0.6], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'diagonal.vertexOvershoot', group: 'Part', part: 'diagonal', label: 'Vertex overshoot', unit: 'units',
+    help: 'How far a point (the bottom of v and w) passes the baseline.',
+    default: 0, soft: [0, 30], step: 1, defaultView: false,
+  },
+
+  // ---------- 3. Part: spine (phase 5) ----------
+  {
+    id: 'spine.width', group: 'Part', part: 'spine', label: 'Counter width', unit: 'units',
+    help: 'The white inside each half of the s.',
+    default: (v) => v('proportion.counterWidth') * v('proportion.roundRatio') * 0.72, formula: 'Counter width × Round ratio × 0.72',
+    soft: [60, 500], step: 1, defaultView: false,
+  },
+  {
+    id: 'spine.balance', group: 'Part', part: 'spine', label: 'Top/bottom balance', unit: 'ratio',
+    help: 'Height of the lower half of the s over the upper half. Above 1 the s stands on a bigger base.',
+    default: 1.08, soft: [0.85, 1.3], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'spine.slope', group: 'Part', part: 'spine', label: 'Slope', unit: 'units',
+    help: 'How far apart sideways the two halves sit, which tilts the spine.',
+    default: (v) => v('weight.stem') * 0.25, formula: 'Stem weight × 0.25',
+    soft: [-60, 120], step: 1, defaultView: false,
+  },
+
+  // ---------- 3. Part: dot (phase 5) ----------
+  {
+    id: 'dot.size', group: 'Part', part: 'dot', label: 'Size', unit: 'ratio',
+    help: 'Diameter of the dot of i and j, relative to the stem weight. Dots look smaller than they are, so a little over 1.',
+    default: 1.15, soft: [0.8, 1.6], step: 0.01, defaultView: false,
+  },
+  {
+    id: 'dot.gap', group: 'Part', part: 'dot', label: 'Gap', unit: 'units',
+    help: 'White between the top of the stem and the dot.',
+    default: (v) => v('weight.stem') * 0.9, formula: 'Stem weight × 0.9',
+    soft: [20, 200], step: 1, defaultView: false,
+  },
+  {
+    id: 'dot.roundness', group: 'Part', part: 'dot', label: 'Roundness', unit: 'ratio',
+    help: '1 is a round dot, 0 a square one.',
+    default: 1, soft: [0, 1], step: 0.01, defaultView: false,
+  },
+
   // ---------- Spacing (PLAN.md, "Spacing") ----------
   {
     id: 'spacing.spaceRatio', group: 'Spacing', label: 'Space ratio', unit: 'ratio',
@@ -225,9 +339,8 @@ export const SCHEMA: ParamDef[] = [
   },
   {
     id: 'spacing.zoneOvershoot', group: 'Spacing', label: 'Zone overshoot', unit: 'units',
-    help: 'How far the measured zone runs past the baseline and the x-height.',
-    default: (v) => v('metrics.overshoot'), formula: 'Overshoot',
-    soft: [0, 40], step: 1, defaultView: false,
+    help: 'How far the measured zone runs past the baseline and the x-height. At 0 a stem measures the same whether it stops at the x-height or runs on to the ascender or descender.',
+    default: 0, soft: [0, 40], step: 1, defaultView: false,
   },
   {
     id: 'spacing.wordSpace', group: 'Spacing', label: 'Word space', unit: 'units',

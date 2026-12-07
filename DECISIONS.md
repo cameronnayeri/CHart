@@ -474,3 +474,109 @@ Renders are in `build/review/phase4-*.png`. They show the n apex pushed right wi
 - **Edits at other weights.** The apex edit made at stem 84 still reads at 160 but gets stretched. That is what an edit stored as a share of the part does. The ring appears once the part changes by a quarter.
 - **The u.** A plain drag on the u's arch edits the n's arch too, turned over, because it is the same part. Alt-drag keeps an edit on the u alone.
 - **Snapshot names.** They are numbered and timed. Renaming one is a phase 6 job, with save and load.
+
+## Phase 5: full lowercase and presets (6 Dec 2026)
+
+### Review notes from phase 4, and Cameron's choices
+
+No review notes came back from phase 4. Cameron settled three open questions from the plan before this phase:
+
+- **The a.** Single-storey by default in every preset, double-storey as an option. Both are built.
+- **A geometric preset**, if it was not too hard. It was a set of values like the other two, so it is in.
+- **The name.** The app is called **CHart**, with that capitalisation: page title, header, README and the package name. The exported font's family name stays "Sans Builder Test" until phase 6, which owns font naming, and the browser console object stays `sansBuilder` because the tests use it.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| a to z exists in both presets | Yes, in the blank font and in all three presets (`tests/golden.test.ts`, `tests/app-presets.test.ts`). No preset holds a value: none reports a limit |
+| Golden tests are stored | Yes. `tests/golden/blank.json`, `grotesque.json`, `humanist.json`, `geometric.json` hold each letter's outline (to a hundredth of a unit), advance and left sidebearing. `UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts` rewrites them after an intended change |
+| Your review: each preset reads as its genre at 12 pt and 72 pt | For you. Renders are in `build/review/phase5-*.png` (see the list at the end) |
+
+Every pair of the 26 letters is spaced within the gap tolerance in the blank font and in each preset (676 pairs each, measured the independent way from phase 3). A full rebuild of 26 letters takes 4.4 ms (median, nothing cached), against the 16 ms budget.
+
+### The new parts
+
+Each has a fixed node list and a property suite in `tests/parts.test.ts`: every input swept across its range and three range-widths past it, 3000 random combinations inside the ranges and 3000 up to two range-widths outside, and non-numbers.
+
+- **Bowl** (b, and by mirroring d p q a g). Two arches, the shoulder of the n, the lower one turned upside down. They meet at one node at the bowl's widest point, so the round side is smooth. Each has its own join, so top and bottom joins can differ. The side weight is the o's curve weight. Holds, in the order they apply: the two joins are kept from passing each other on the stem (together at most 85% of the height); the round side is never thinner than 6 units; a counter that has closed is laid flat as a one-unit sliver; and, far outside any design, the counter is narrowed toward the stem until the stroke is whole.
+- **Hook** (j, f, t, g, the double-storey a and the tailed l). See the next section: the first version did not survive the renders.
+- **Diagonal** (v w x y z k). A straight stroke with level ends. The v is two of them meeting at a point that thins (vertex thinning) and may overshoot the baseline. w is two v's side by side, x two crossing strokes, y a v with its right stroke run on to the descender, z two bars and a diagonal, k an arm off the stem and a leg off the arm.
+- **Dot** (i, j). A circle by default; roundness takes it toward a square with soft corners. Sits a gap above the x-height, held under the ascender.
+- **Spine** (s). See below: rebuilt after the renders.
+- **Crossbar on a stem** (f, t). The phase 3 crossbar placed at the x-height on a stem.
+
+### Hooks: rebuilt after looking at the renders
+
+The first hook was the arch generator with a 2-unit leaving stem, cut like the r. The tests passed, but at 72 pt every hook was a flat foot: the r's cut ends the stroke just past the top of the counter, so the curl was 30 to 40 units tall, and the stem's corner stayed square because an arch's outer edge leaves its stem at the top. Tests do not judge how letters look; the renders did.
+
+The hook now has its own generator (`src/core/parts/hook.ts`). In its frame it sits on top of a stem and curls right, like the f's. The outer edge leaves the stem's outer side at the hook's depth below the line and rounds over to a terminal; the inner edge leaves the stem's other side lower down, so the inside corner is round too. The terminal is cut level at terminal angle 0, at a height set by terminal reach. It keeps the r's node names, so editing, frames and the overlay treat both alike. Holds: the apex stroke stays inside the depth, the reach clears the stem, the apexes are kept where the outer curve stays above the inner one, and, far outside any design, the curl is shortened until the stroke is whole.
+
+The hook's parameters changed meaning with it: depth is now the size of the outer corner (x-height × 0.24, was × 0.5), reach is how far the terminal runs past the stem's far side (counter width × 0.5, was × 0.6), and join is the inner corner's height as a share of the depth. A positive terminal angle lowers the inner end, so a hook's cut faces out and away from the line; the old construction held it at about 22 degrees.
+
+The double-storey a's hook spans the bowl below it (`reach: 'bowl'` in its recipe), so its terminal ends over the bowl's round side.
+
+### The s: rebuilt after looking at the renders
+
+The first s was two cut rounds laid over each other. Where they overlapped, the cut end of each half stuck out of the other: a notch on each side of the spine, small at 12 pt and plain at 72.
+
+The s is now one stroke with two edges (`src/core/parts/spine.ts`). One edge runs outside the upper bowl, along the bottom of the spine and inside the lower bowl; the other is the same construction turned 180 degrees. The spine crosses the middle at about 30 degrees and is the side weight thick across that slant. Balance sets how much taller the lower half is, slope pushes the halves apart sideways. Terminals are cut level when a level cut is short (no more than 1.4 times the square cut); otherwise square across the stroke, which is the normal shape at a closed aperture and not reported as a hold. The minimum stroke is 6 units. The s will want hand edits more than any letter, as the plan expects; see the review list.
+
+### Recipes and alternates
+
+`src/core/recipes.ts` holds all 26 letters as data, in the plan's build order. Recipes can now mirror their own steps: a, g and j are built with the stem on the left, like the b, and mirrored. d is the b mirrored and q the p mirrored.
+
+Alternates built: **a** single-storey (default) or double-storey, **l** plain (default) or tailed, **t** hooked (default) or straight. The choice is stored as `letters.<letter>.recipe`, and the default choice is stored as nothing. It shows in the Letter group as "construction". Reset letter keeps it: it is a choice, not an edit.
+
+Not built: **y with a hooked tail** and **u with a spur**. The y's straight tail and the u as the n turned over are the defaults the plan names, and each alternate needs its own placement work. Both stay on the list for later.
+
+### Presets and starting offsets
+
+`src/core/presets.ts` holds three presets as values, and "New from…" in the header starts a new font from one (or blank). That is one step of undo, so Undo brings the previous font back. The brief is kept.
+
+- **Grotesque.** x-height 520, closed aperture (0.26), level terminals, contrast 0.9, tension 0.3, deep joins (0.26), a squarer shoulder.
+- **Humanist.** x-height 480, open aperture (0.52), contrast 0.74, tension 0.08, a stress angle of 6 degrees, shallow joins (0.16), terminals tilted 20 degrees, the e bar higher (0.6) to clear the open cut.
+- **Geometric.** x-height 470, tall ascender (760), contrast 0.97, tension 0, a round o (round ratio 1.2: about as wide as it is tall), centred arches and bowls, joins at 0.3, shoulder 0.5, a balanced s.
+
+Two compromises. The plan's humanist has "perpendicular terminals"; on the c and e that would be a terminal angle of aperture × 90, about 47 degrees, and the hooks share that angle. The humanist preset uses 20. A separate terminal angle for hooks would let the c be square and the hooks level. I also tried angled stem tops for the humanist (top cut 12 degrees) and took them out: a mirrored or turned stem carries its cut to the other side (j, q, u), which put those sides 2 units off their classes.
+
+**Starting offsets.** Each preset writes the plan's starting offsets as ordinary letter offsets, sized from the preset's own values, so they show in the Letter group and can be changed or removed: m arch width −13% of the counter, r −25%, u −3%, c round width −6%, and the t's ascender lowered by 30% of the ascender's height above the x-height. I added one the plan does not list: the g's hook reaches 40% of the counter further, so its tail runs under the bowl instead of stopping like a j. The plan's other conventions are default formulas already (bowls narrower than the o, overshoot, thinner horizontals, the e bar above the middle, the dot wider than the stem). The blank font holds no offsets, so the tests still measure every letter taking its parts exactly.
+
+### Spacing changes
+
+- **Bowl classes (departs from the plan).** The plan shares the o's sides with the bowls of b d p q. The bowl is built from arches, not from the o, and holds about 2 units more white on its round side, which put every gap next to a bowl 1.4 to 2 units off. The bowls now share among themselves: `bowl-left` (d q) and `bowl-right` (b p). The o keeps c and e on the left and is alone on the right.
+- **Zone overshoot 0 (was the font's overshoot).** With the zone running past the baseline, a stem that continues to the descender (p) measured differently from one that stops (n), and they share a class. At 0 they measure the same.
+- **Space ratio 0.30 (was 0.32).** Rechecked against the phase 2 rule that the n keeps a left sidebearing of 70 at the defaults, after the zone change. It does.
+- **A letter with its own shape is measured on itself.** A side class shares one measurement because its sides are the same part. With starting offsets the m's arches are narrower than the n's, and the humanist m's right side came out 2 units off. A letter that carries letter offsets, letter hand edits or another construction is now measured on its own sides; its class offset still applies. Without this a tailed l would have been spaced as a stem.
+- **Gap tolerance** stays at 1.5 units of equivalent width.
+- **Holding a letter against itself.** The hold that stops a letter overlapping the next copy of itself is now measured inside the zone. A j's hook reaches under the letter before it and an f's under the letter after, as in any font. Rounding no longer undoes the hold (a y at stem 238 came out 1 unit narrower than its own ink).
+
+### Smaller choices
+
+- **Crossbar of f and t.** It runs a little under half as far left of the stem as right (0.45 of the reach, was 0.55). At 0.55 the white beside the f's bar was deeper than the spacing depth, which left the f a few units from overlapping itself at the default depth.
+- **A stem that ends in a hook has no top cut there** (the f), so the cut does not leave a sliver under the hook.
+- **Mirroring** reverses each contour and keeps the edge order, so a mirrored letter's nodes keep their names.
+
+### Phase 1 to 4 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/part-checks.ts`: `checkLetter` compares the advance with the letter's width inside the spacing zone instead of its full width. A j's hook and an f's top reach past the advance, as they should, and the old check would fail any real j or f. The same change in `tests/spacing-even.test.ts` ("never lets two letters touch").
+- `tests/spacing.test.ts`: the side-class expectation follows the bowl classes (above). A new test covers measuring a letter with its own shape on itself.
+- `tests/app-spacing.test.ts`: the o's right side has no class now, so the Alt-drag check moved to the n's right side (class n m h), which tests the same thing. The panel check expects "Right: unique" for the o and "Right: bowl (b p)" for the b.
+- `tests/propagation.test.ts`: the build order check keeps phase 3's first eight letters and adds that all 26 exist.
+- `tests/letters.test.ts`: the table of what each parameter redraws lists the new parameters. None of them changes the n or the o.
+- `tests/perf.test.ts`: only its comment, since it now measures 26 real letters.
+- New: `tests/golden.test.ts`, `tests/app-presets.test.ts`, the four part suites, the alternates tests in `tests/project.test.ts`, and the every-pair check for each preset in `tests/spacing-even.test.ts`.
+
+### For review by eye
+
+Renders are in `build/review/`: `phase5-blank.png`, `phase5-grotesque.png`, `phase5-humanist.png` and `phase5-geometric.png` set each font at 12, 24 and 72 pt; `phase5-app-*.png` show the app with the grotesque, the double-storey a, the s and the humanist g.
+
+- **Does each preset read as its genre** at 12 and 72 pt? This is the phase's Done-when.
+- **The s.** It reads as an s, but the spine has a slight wobble where it meets each bowl, and its terminals are cut square at closed apertures. It will want hand edits.
+- **Hooks.** The t's hook is short at the grotesque's terminal reach; the j's is compact. Hook depth, reach and terminal reach set them.
+- **The g.** Single-storey, with its tail lengthened by a starting offset. Check whether 40% is enough.
+- **Diagonals.** v w x y z k are plain strokes of even weight with thinned points. Check the weight against the stems (diagonal weight 0.92) and the k's junction.
+- **The double-storey a and the tailed l** (choose them in the Letter group).
+- **Humanist terminals** at 20 degrees rather than fully square, and its stems with level tops (see above).

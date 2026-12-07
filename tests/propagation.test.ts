@@ -24,7 +24,9 @@ const base = buildModel(defaultProject());
 
 describe('the letters of phase 3', () => {
   it('are built from recipes, in the plan\'s build order', () => {
-    expect([...LETTERS]).toEqual(['n', 'o', 'e', 'h', 'm', 'r', 'u', 'c']);
+    // Phase 3 built the first eight; phase 5 adds the rest of a to z, in the same order.
+    expect([...LETTERS].slice(0, 8)).toEqual(['n', 'o', 'e', 'h', 'm', 'r', 'u', 'c']);
+    expect([...LETTERS].sort().join('')).toBe('abcdefghijklmnopqrstuvwxyz');
     expect(base.letters.map((l) => l.name)).toEqual([...LETTERS]);
     for (const name of LETTERS) expect(RECIPES[name], name).toBeTruthy();
     expect(base.byName.h.parts.map((p) => p.type)).toEqual(['stem', 'arch']);

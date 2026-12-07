@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultProject, sanitizeProject, serializeProject, PROJECT_VERSION } from '../src/core/project.ts';
 import { setValue } from '../src/core/resolve.ts';
-import { storeLetterOffset } from '../src/core/project.ts';
+import { storeLetterOffset, storeRecipe, resetLetter, countChanges } from '../src/core/project.ts';
 import { buildModel } from '../src/core/assemble.ts';
 
 describe('project file', () => {
@@ -51,5 +51,33 @@ describe('project file', () => {
       expect(() => buildModel(p)).not.toThrow();
     }
     expect(sanitizeProject({ weight: { stem: 90, madeUp: 3 } }).weight).toEqual({ stem: 90 });
+  });
+});
+
+// Phase 5: a letter's construction (PLAN.md, "Alternates").
+describe('alternates in the project', () => {
+  it('stores a chosen construction on the letter, and the default as nothing', () => {
+    const p = storeRecipe(defaultProject(), 'a', 'double');
+    expect(p.letters.a).toEqual({ recipe: 'double' });
+    expect(countChanges(p)).toBe(1);
+    expect(sanitizeProject(JSON.parse(serializeProject(p)))).toEqual(p);
+    expect(storeRecipe(p, 'a', 'single')).toEqual(defaultProject());
+    expect(storeRecipe(p, 'a', undefined)).toEqual(defaultProject());
+    expect(() => storeRecipe(defaultProject(), 'a', 'triple')).toThrow();
+    expect(() => storeRecipe(defaultProject(), 'n', 'double')).toThrow();
+  });
+
+  it('keeps the construction when the letter is reset: it is a choice, not an edit', () => {
+    let p = storeRecipe(defaultProject(), 'l', 'tailed');
+    p = storeLetterOffset(p, 'l', 'hook.reach', 20);
+    expect(resetLetter(p, 'l').letters.l).toEqual({ recipe: 'tailed' });
+  });
+
+  it('builds each construction with its own parts', () => {
+    const parts = (p: ReturnType<typeof defaultProject>, l: string) => buildModel(p).byName[l].parts.map((x) => x.type);
+    expect(parts(defaultProject(), 'a')).toEqual(['stem', 'bowl']);
+    expect(parts(storeRecipe(defaultProject(), 'a', 'double'), 'a')).toEqual(['hook', 'stem', 'bowl']);
+    expect(parts(storeRecipe(defaultProject(), 'l', 'tailed'), 'l')).toEqual(['hook', 'stem']);
+    expect(parts(storeRecipe(defaultProject(), 't', 'straight'), 't')).toEqual(['stem', 'crossbar']);
   });
 });

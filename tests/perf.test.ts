@@ -1,7 +1,8 @@
 // Done when: rebuild stays under 16 ms.
-// The plan's target is a full lowercase rebuild inside one frame. Phase 1 has two
-// letters, so the test checks the two it has and also what 26 letters at the same
-// cost per letter would take. Nothing is cached here: every rebuild is the worst case.
+// The plan's target is a full lowercase rebuild inside one frame. Phase 1 had two
+// letters and checked what 26 at the same cost per letter would take; from phase 5 the
+// model has all 26, so both checks measure the real thing. Nothing is cached here:
+// every rebuild is the worst case.
 
 import { describe, expect, it } from 'vitest';
 import { buildModel, LETTERS, type PartCache } from '../src/core/assemble.ts';
