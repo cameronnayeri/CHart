@@ -580,3 +580,94 @@ Renders are in `build/review/`: `phase5-blank.png`, `phase5-grotesque.png`, `pha
 - **Diagonals.** v w x y z k are plain strokes of even weight with thinned points. Check the weight against the stems (diagonal weight 0.92) and the k's junction.
 - **The double-storey a and the tailed l** (choose them in the Letter group).
 - **Humanist terminals** at 20 degrees rather than fully square, and its stems with level tops (see above).
+
+## Phase 6: files, export and proofing (6 Dec 2026)
+
+### Review notes from phase 5
+
+None came back before this phase started. The phase 5 list under "For review by eye" is still open, including the preset review that is phase 5's own Done-when.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| Exported fonts install on macOS and Windows | For you to try (see the review list). What a machine can check, it does: every release font passes the install checks below and OTS, in `tests/release.test.ts`, and Build release runs the same checks every time and reports them in the status line |
+| ...and pass fontTools checks | Yes. The OTF and TTF of all three presets, named Regular, Bold and Light, pass `scripts/check_font.py`: required tables, Windows names, PostScript name, the four-style menu model, fsType, weight class, bold bits, clipping metrics, the Windows cmap, OTS |
+| The UFO opens in Glyphs or Fontra with matching outlines and spacing | The UFO validates with fontTools' UFO reader and reads back with ufoLib2 (the library Fontra and fontmake read with) with every point, advance, unicode and name of every glyph equal to the app's. Opening it in Glyphs or Fontra is for you |
+| A project reopens identically | Yes. In the core, the blank font, all three presets and a file with something at every level write the same bytes after being read back, and draw the same letters; so does a history. On screen, a folder reopened from the menu, and the page reloaded, show the same letters, the same undo history, and save the same bytes (`tests/app-files.test.ts`) |
+| One page of real text is set in a layout app | For you: export, install, set a page |
+
+### Project folders
+
+Every font is a folder in `projects/`, holding `project.json`, `history.json`, `snapshots/` and `exports/`. The header shows the open folder in a menu; choosing another opens it. **Save as** turns into a name field (the plan allows no dialogs except file open and save, and a folder name needs no more than a field): Enter copies the folder, without its exports, and opens the copy. The undo history and the snapshots go with it.
+
+- Opening a folder finishes any pending save, then reloads the page. Everything on screen comes from the folder, so a reload is the simplest way to open one exactly; view settings and the proof's settings are kept in the browser as before.
+- The server remembers the last folder opened in `projects/.chart-last`, and `npm run dev` opens it next time. `PROJECT_DIR` still picks one.
+- Folder names: a letter or digit first, then letters, digits, spaces, dots, hyphens and underscores, 64 at most. Anything else is refused, as is a name that exists.
+- `projects/` is no longer tracked by git. Your fonts are your files, not the app's, and a project folder can be its own git repository. Your `projects/untitled/project.json` stays where it is.
+- **New from…** still replaces the open project in place, as one step of undo, keeping the brief and now the names too. Save as first to keep the old one as a folder.
+
+### Saving
+
+- Autosave is as before: a moment after each change. A save is now written to a temporary file and renamed over the old one, so a crash mid-save cannot leave half a project. A pending save is also written when the tab is hidden or closed.
+
+### File version and migration
+
+The project file is now **version 2**. `src/core/migrate.ts` holds one migration per version step, run in order on the raw file before it is checked like any file read from disk. The history and snapshots are migrated the same way, step by step.
+
+- **1 to 2.** Phase 5 rebuilt the hook, and two of its parameters changed meaning: depth is now the size of the outer corner (x-height × 0.24, was × 0.5) and reach runs from the stem's far side (counter width × 0.5, was × 0.6). A stored hook value is an addition to the default, so the migration scales it by the same factor (0.48 and 0.83), on the part and in letter offsets. This should have shipped with phase 5. Font names are new and optional, so nothing else changes. Your project has no hook values, so it opens unchanged apart from the version number.
+- **The first save after a migration** keeps the old file beside the new one as `project.v1.json`.
+- **A file from a newer version** opens as far as this version can read it, read-only: nothing is saved over it, and the status line says so.
+- **A file that is not JSON** opens as a blank project with a message, and is not saved over until you change something.
+
+### Font naming
+
+The project stores names that differ from the defaults in `font`: family, style, version, designer, copyright. Defaults: Untitled, Regular, 1.000, no designer, no copyright. They are edited in a new **Name and brief** group at the top of the panel, together with the brief (what the font is for, and the size it is read at), which the plan's working session starts with and which had no place in the interface until now. Version, designer and copyright show with Show: all. A name is one step of undo, committed with Enter or on leaving the field; Escape puts the old one back. Reset all and New from… keep the names and the brief.
+
+Every export reads the names from one place (`src/core/naming.ts`):
+
+- **PostScript name and file names**: plain ASCII letters and digits, accents dropped, one hyphen, at most 63 characters. "Café Sans" "Semi Bold" exports as `CafeSans-SemiBold`.
+- **The four-style menu model.** Windows and older apps group a family into Regular, Bold, Italic and Bold Italic. Regular and Bold join the family; any other style becomes its own family there ("Book Sans Light", Regular) and the real family and style go in the typographic names (IDs 16 and 17). The weight class follows the style name (Light 300, Bold 700, and so on; anything else 400).
+- **Problems are shown, not blocked**: a menu family name over 31 characters (some Windows apps cut it), a version not written like 1.000, characters dropped from the PostScript name. They show under the Name and brief group, in orange, and after Export OTF.
+- The exported font's family was "Sans Builder Test" until now. It is now the project's family name, "Untitled" until you name it.
+
+### Release build and checks
+
+The release route (UFO, then fontmake with overlaps removed by Skia PathOps) is as before. Changed:
+
+- The UFO's fontinfo now carries everything an installer reads: style map names, version, designer, copyright, typographic names when needed, hhea and typo metrics, installable embedding, and Windows clipping metrics that cover every glyph (the curls of j and g overshoot the descender).
+- The live OTF from opentype.js uses the same names and metrics, so Export OTF and Build release install the same way.
+- `scripts/check_font.py` has install checks: Windows English names; a PostScript name an installer accepts; name ID 2 one of the four styles; bold bits in OS/2 and head agreeing with it; fsType 0; weight class 100 to 900; usWinAscent and usWinDescent covering every point; a Windows Unicode cmap; units per em in range. A family name over 31 characters is a warning.
+- **Build release** runs those checks on the fonts it just made and says in the status line whether they passed, and what failed.
+- In the comparison of fontmake's fonts with the live font, the filled area of a letter may differ by up to 0.5% in the OTF (1% in the TTF, which is quadratic). The live font merges overlapping parts before rounding to whole units and fontmake merges after, so where two strokes cross at a shallow angle (v, x) the corners land a fraction of a unit apart. The bounds still agree within a unit.
+
+### Proofs
+
+- **Waterfall and paragraph**: as in phase 2.
+- **Print**, in the Proof bar: one page set in the live font, with the names, version, date and brief at the top, a to z at 40 pt, test words at 28 pt, two columns of text at the brief's size, three more sizes between 8 and 12 pt, and a short waterfall from 14 to 36 pt. Only the page prints; the app is hidden. A PDF of it is in `build/review/phase6-print.pdf`.
+
+### Parameter filter and All toggle
+
+The All toggle (Show: default / all) is from phase 1. New: a **Filter** field on its own line under the panel head. I first put it in the head itself; the phase 1 browser tests caught that it pushed the panel wider than its column, under the editor, so the field moved. Typing shows only the parameters whose name or id contains the text, from every group and every part, whether or not the selected letter reads them and whatever Show says. Escape clears it. The Letter group and the sides are hidden while filtering.
+
+### Smaller changes
+
+- The history file writes each step in the project file's own key order, so it reads back byte for byte whatever order the edits were made in.
+- `toFontSource` takes the project's names. The phase 1 to 5 call with `{ familyName, styleName }` still works, so those tests are unchanged.
+
+### Phase 1 to 5 tests that changed, and why
+
+None was deleted and none was loosened.
+
+- `tests/app.test.ts` (phase 1): the exported OTF is now named after the font, so the test reads `Untitled-Regular.otf` instead of `SansBuilderTest-Regular.otf`. It still checks the same thing: an OTF of the current letters lands in the project folder.
+- `tests/helpers.ts` gained the type of the new `install` section of the font checker's report.
+- New: `tests/files.test.ts`, `tests/projects-server.test.ts`, `tests/release.test.ts`, `tests/app-files.test.ts`.
+
+### For review by eye
+
+- **Install a font on your Mac.** Name it in Name and brief, press Build release, and install `exports/release/<name>.otf` (double-click, Install). Check that it shows under its family name in Font Book, and in a layout app's font menu.
+- **On Windows**, if you can: install the TTF from your gaming PC (right-click, Install) and look for it in a font menu. Try a style other than Regular, such as Light, to see the four-style menu model.
+- **Set one page of real text in a layout app** (InDesign, Affinity, Figma): this is the phase's last Done-when.
+- **Open the UFO** (`exports/<name>.ufo`) in Glyphs if you have it, or in Fontra. The parts stay as separate overlapping contours in the UFO, as before; that is expected.
+- **Print the proof** (Print in the Proof bar) and read it on paper at the brief's size. `build/review/phase6-print.pdf` shows the layout.
+- **Save as and the project menu**: whether a reload on opening a folder feels too abrupt.

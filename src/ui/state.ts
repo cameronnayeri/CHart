@@ -20,6 +20,10 @@ export interface View {
 
 export interface State {
   project: Project;
+  /** Folder name of the open project (phase 6). */
+  projectName: string;
+  /** Typed into the panel's filter: rows whose name or id contains it. Empty shows the usual set. */
+  filter: string;
   model: Model;
   /** Letter in the editor. */
   selected: string;

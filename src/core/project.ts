@@ -5,10 +5,15 @@
 import { type PartType, FONT_SECTIONS, PART_TYPES, SCHEMA, hasParam, paramDef, splitId } from './schema.ts';
 import { type Side, SIDE_CLASSES, sideClassOf } from './spacing.ts';
 import { ALTERNATES } from './recipes.ts';
+import { type FontInfo, type FontInfoKey, FONT_INFO_DEFAULTS, FONT_INFO_KEYS, MAX_NAME } from './naming.ts';
 
 const SHARED_CLASS_IDS = new Set(SIDE_CLASSES.map((c) => c.id));
 
-export const PROJECT_VERSION = 1;
+/**
+ * Version of the file format. Every change ships with a migration in migrate.ts.
+ * 1: phases 1 to 5. 2: phase 6 (font names; the hook measured as in phase 5).
+ */
+export const PROJECT_VERSION = 2;
 
 /**
  * A hand edit: how far a node (or a handle, `outer.apex.out`) moved from where the
@@ -47,6 +52,8 @@ export interface LetterData {
 export interface Project {
   version: number;
   brief: { use: string; size: number };
+  /** Font names that differ from the defaults (naming.ts). Absent when none do. */
+  font?: Partial<FontInfo>;
   /** Level 1 and 2 values that differ from the schema default. `metrics.upm` is always present. */
   metrics: Record<string, number>;
   weight: Record<string, number>;
@@ -96,6 +103,14 @@ export function sanitizeProject(raw: unknown): Project {
   if (isObj(raw.brief)) {
     if (typeof raw.brief.use === 'string') p.brief.use = raw.brief.use;
     if (isNum(raw.brief.size) && raw.brief.size > 0) p.brief.size = raw.brief.size;
+  }
+  if (isObj(raw.font)) {
+    const font: Partial<FontInfo> = {};
+    for (const key of FONT_INFO_KEYS) {
+      const v = raw.font[key];
+      if (typeof v === 'string' && v.trim() && v.trim() !== FONT_INFO_DEFAULTS[key]) font[key] = v.trim().slice(0, MAX_NAME);
+    }
+    if (Object.keys(font).length) p.font = font;
   }
   for (const section of FONT_SECTIONS) {
     const src = raw[section];
@@ -159,7 +174,7 @@ export function sanitizeProject(raw: unknown): Project {
 }
 
 /** Top-level order of the project file. */
-const ORDER = ['version', 'brief', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses'];
+const ORDER = ['version', 'brief', 'font', 'metrics', 'weight', 'proportion', 'traits', 'parts', 'letters', 'spacing', 'sideClasses'];
 
 /** Keys sorted at every level below the top, so the same project always writes the same bytes. */
 function canonical(v: unknown): unknown {
@@ -316,6 +331,26 @@ export function resetLetter(p: Project, letter: string): Project {
   const recipe = next.letters[letter]?.recipe;
   delete next.letters[letter];
   if (recipe) next.letters[letter] = { recipe };
+  return next;
+}
+
+/** Set a font name. Empty or the default stores nothing (naming.ts). */
+export function storeFontInfo(p: Project, key: FontInfoKey, value: string): Project {
+  const next = cloneProject(p);
+  const v = value.trim().slice(0, MAX_NAME);
+  const font = { ...(next.font ?? {}) };
+  if (!v || v === FONT_INFO_DEFAULTS[key]) delete font[key];
+  else font[key] = v;
+  if (Object.keys(font).length) next.font = font;
+  else delete next.font;
+  return next;
+}
+
+/** Set the brief: what the font is for, and the size it is read at. */
+export function storeBrief(p: Project, brief: Partial<Project['brief']>): Project {
+  const next = cloneProject(p);
+  if (typeof brief.use === 'string') next.brief.use = brief.use.trim().slice(0, MAX_NAME);
+  if (typeof brief.size === 'number' && Number.isFinite(brief.size) && brief.size > 0) next.brief.size = brief.size;
   return next;
 }
 

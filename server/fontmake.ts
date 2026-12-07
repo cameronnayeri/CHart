@@ -55,3 +55,30 @@ export async function buildWithFontmake(fontmake: string, ufoPath: string, outDi
     return { ok: false, outputs: [], log: [err.message, err.stdout, err.stderr].filter(Boolean).join('\n') };
   }
 }
+
+export interface CheckResult {
+  path: string;
+  ok: boolean;
+  problems: string[];
+  warnings: string[];
+}
+
+/**
+ * Run scripts/check_font.py (fontTools and OTS, with the install checks of phase 6)
+ * on compiled fonts, with the Python next to fontmake. Null when there is none.
+ */
+export async function checkReleaseFonts(repoRoot: string, paths: string[]): Promise<CheckResult[] | null> {
+  const python = [join(repoRoot, '.venv', 'bin', 'python'), join(repoRoot, '.venv', 'Scripts', 'python.exe')].find(existsSync);
+  if (!python || !paths.length) return null;
+  let stdout: string;
+  try {
+    ({ stdout } = await run(python, [join(repoRoot, 'scripts', 'check_font.py'), ...paths], { timeout: 120_000, maxBuffer: 64 * 1024 * 1024 }));
+  } catch (e) {
+    stdout = (e as { stdout?: string }).stdout ?? '[]'; // exit code 1 still prints the report
+  }
+  try {
+    return (JSON.parse(stdout) as CheckResult[]).map((r) => ({ path: r.path, ok: r.ok, problems: r.problems, warnings: r.warnings ?? [] }));
+  } catch {
+    return null;
+  }
+}

@@ -2,6 +2,7 @@ node_modules/
 .venv/
 dist/
 build/
-projects/*/exports/
+# Fonts are project folders in projects/ (phase 6): your files, not the app's.
+projects/
 *.log
 .DS_Store

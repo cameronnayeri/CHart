@@ -8,10 +8,12 @@ import wasmUrl from 'pathkit-wasm/bin/pathkit.wasm?url';
 import { loadBooleanEngine, type BooleanEngine } from '../core/boolean.ts';
 import { buildModel, toFontSource, type PartCache } from '../core/assemble.ts';
 import {
-  type Project, countChanges, defaultProject, sanitizeProject, serializeProject, storeLetterOffset, storeNodeDelta, storeSideOffset,
+  type Project, countChanges, defaultProject, serializeProject, storeFontInfo, storeBrief, storeLetterOffset, storeNodeDelta, storeSideOffset,
   resetLetter, storeRecipe, resetPartShape,
 } from '../core/project.ts';
 import { PRESETS, presetProject } from '../core/presets.ts';
+import { PROJECT_VERSION, migrateProject, readProject } from '../core/migrate.ts';
+import { fontInfoOf, namingProblems } from '../core/naming.ts';
 import { type History, canRedo, canUndo, createHistory, parseHistory, push, redo, serializeHistory, undo } from '../core/history.ts';
 import type { PartType } from '../core/schema.ts';
 import { createResolver } from '../core/resolve.ts';
@@ -40,6 +42,8 @@ const cache: PartCache = new Map();
 const firstProject = defaultProject();
 const state: State = {
   project: firstProject,
+  projectName: '',
+  filter: '',
   model: buildModel(firstProject, cache),
   selected: 'n',
   view: { white: false, filled: false, guides: true, rhythm: true, overlay: false, mirror: false },
@@ -118,6 +122,8 @@ const panel = createPanel($('rows'), {
   resetShape: (part: PartType) => update(resetPartShape(state.project, part)),
   resetWholeLetter: () => update(resetLetter(state.project, state.selected)),
   setRecipe: (choice) => update(storeRecipe(state.project, state.selected, choice)),
+  setFontInfo: (key, value) => update(storeFontInfo(state.project, key, value)),
+  setBrief: (brief) => update(storeBrief(state.project, brief)),
   begin: () => beginGesture(),
   end: () => endGesture(),
 });
@@ -288,7 +294,7 @@ async function loadSnapshots() {
     const out: { file: string; snap: Snapshot }[] = [];
     for (const file of files) {
       const raw = await (await fetch(`/api/files/snapshots/${encodeURIComponent(file)}`)).json();
-      if (raw && typeof raw.name === 'string') out.push({ file, snap: { name: raw.name, savedAt: String(raw.savedAt ?? ''), project: sanitizeProject(raw.project) } });
+      if (raw && typeof raw.name === 'string') out.push({ file, snap: { name: raw.name, savedAt: String(raw.savedAt ?? ''), project: migrateProject(raw.project) } });
     }
     snapshots = out;
   } catch {
@@ -390,11 +396,111 @@ resetButton.addEventListener('click', () => {
   }
   if (countChanges(state.project) === 0) return;
   const before = state.project;
-  const fresh = { ...defaultProject(), brief: before.brief };
+  // The brief and the names stay: they say what the font is, not how it looks.
+  const fresh: Project = { ...defaultProject(), brief: before.brief, ...(before.font ? { font: before.font } : {}) };
   undoReset = before;
   defaultsAfterReset = fresh;
   resetButton.textContent = 'Undo reset';
   update(fresh);
+});
+
+// ---------- print proof (phase 6) ----------
+
+$<HTMLButtonElement>('proof-print').addEventListener('click', () => {
+  if (flipped) unflip();
+  proof.fillPrint($('print-sheet'));
+  window.print();
+});
+
+// ---------- parameter filter (phase 6) ----------
+
+const filterInput = $<HTMLInputElement>('filter');
+filterInput.addEventListener('input', () => {
+  state.filter = filterInput.value;
+  panel.refresh(state);
+});
+filterInput.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // view keys stay out of the filter
+  if (e.key === 'Escape') {
+    filterInput.value = '';
+    state.filter = '';
+    panel.refresh(state);
+  }
+});
+
+// ---------- project folders (phase 6) ----------
+
+const projectSelect = $<HTMLSelectElement>('project');
+const saveAsButton = $<HTMLButtonElement>('save-as');
+const saveAsName = $<HTMLInputElement>('save-as-name');
+
+/** Fill the menu with the project folders, the open one chosen. */
+async function listProjects(current: string) {
+  try {
+    const list = await (await fetch('/api/projects')).json();
+    projectSelect.textContent = '';
+    for (const p of list.projects as { name: string; family: string | null }[]) {
+      const o = new Option(p.name, p.name);
+      if (p.family && p.family !== p.name) o.title = p.family;
+      projectSelect.add(o);
+    }
+    // A folder not saved yet is still the open one.
+    if (![...projectSelect.options].some((o) => o.value === current)) projectSelect.add(new Option(current, current), 0);
+    projectSelect.value = current;
+  } catch {
+    // no server: the menu stays empty
+  }
+}
+
+/** Ask the server to open a folder (or make one), then start again from it. */
+async function switchProject(route: 'open' | 'save-as', name: string): Promise<boolean> {
+  if (flipped) unflip();
+  await flushSaves();
+  try {
+    const r = await fetch(`/api/projects/${route}`, { method: 'POST', body: JSON.stringify({ name }) });
+    if (!r.ok) {
+      setMessage((await r.json()).error ?? `Could not ${route === 'open' ? 'open' : 'save as'} ${name}`, true);
+      return false;
+    }
+  } catch {
+    setMessage('File server not running. Start the app with npm run dev.', true);
+    return false;
+  }
+  // Everything (project, history, snapshots, proof) comes from the folder, so the
+  // simplest exact way to open one is to load the page again.
+  location.reload();
+  return true;
+}
+
+projectSelect.addEventListener('change', () => {
+  const name = projectSelect.value;
+  void switchProject('open', name).then((ok) => {
+    if (!ok) void listProjects(state.projectName);
+  });
+});
+
+const endSaveAs = () => {
+  saveAsName.hidden = true;
+  saveAsButton.hidden = false;
+  saveAsName.value = '';
+};
+saveAsButton.addEventListener('click', () => {
+  saveAsButton.hidden = true;
+  saveAsName.hidden = false;
+  saveAsName.value = fontInfoOf(state.project).family === 'Untitled' ? '' : fontInfoOf(state.project).family;
+  saveAsName.focus();
+  saveAsName.select();
+});
+saveAsName.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // the view keys stay out of the name
+  if (e.key === 'Escape') endSaveAs();
+  if (e.key === 'Enter') {
+    const name = saveAsName.value.trim();
+    if (name) void switchProject('save-as', name).then((ok) => ok || saveAsName.select());
+  }
+});
+saveAsName.addEventListener('blur', () => {
+  if (!saveAsName.value.trim()) endSaveAs();
 });
 
 // New from a preset (phase 5): one step of undo, like any other change. The brief stays.
@@ -412,7 +518,7 @@ presetSelect.addEventListener('change', () => {
   if (!id) return;
   forgetReset();
   const fresh = id === 'blank' ? defaultProject() : presetProject(id);
-  update({ ...fresh, brief: state.project.brief });
+  update({ ...fresh, brief: state.project.brief, ...(state.project.font ? { font: state.project.font } : {}) });
   statusLeft.textContent = id === 'blank' ? 'New blank font. Undo brings back the one before.' : `New font from the ${PRESETS.find((p) => p.id === id)!.label.toLowerCase()} preset. Undo brings back the one before.`;
 });
 
@@ -476,26 +582,52 @@ let serverUp = false;
 let saveTimer: number | undefined;
 let saving = 0;
 
+/** A file from a newer version of the app: shown, never saved over. */
+let readOnly = false;
+/** The text of a file written by an older version, kept beside it on the first save. */
+let backup: { file: string; text: string } | null = null;
+
+/** Write project.json and history.json now. */
+async function saveNow() {
+  window.clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (!serverUp || readOnly) return;
+  saving++;
+  try {
+    if (backup) {
+      const b = await fetch(`/api/files/${backup.file}`, { method: 'PUT', body: backup.text });
+      if (!b.ok) throw new Error();
+      backup = null;
+    }
+    const r = await fetch('/api/project', { method: 'PUT', body: serializeProject(history.present) });
+    if (!r.ok) throw new Error();
+    const h = await fetch('/api/files/history.json', { method: 'PUT', body: serializeHistory(history) });
+    if (!h.ok) throw new Error();
+    if (message.startsWith('Could not save')) setMessage('');
+  } catch {
+    setMessage('Could not save project.json', true);
+  } finally {
+    saving--;
+  }
+}
+
 /** Save project.json and history.json a moment after the last change. */
 function scheduleSave() {
-  if (!serverUp) return;
+  if (!serverUp || readOnly) return;
   window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(async () => {
-    saveTimer = undefined;
-    saving++;
-    try {
-      const r = await fetch('/api/project', { method: 'PUT', body: serializeProject(history.present) });
-      if (!r.ok) throw new Error();
-      const h = await fetch('/api/files/history.json', { method: 'PUT', body: serializeHistory(history) });
-      if (!h.ok) throw new Error();
-      if (message.startsWith('Could not save')) setMessage('');
-    } catch {
-      setMessage('Could not save project.json', true);
-    } finally {
-      saving--;
-    }
-  }, 400);
+  saveTimer = window.setTimeout(() => void saveNow(), 400);
 }
+
+/** Wait for every save to finish, the pending one included. */
+async function flushSaves() {
+  if (saveTimer !== undefined) await saveNow();
+  while (saving > 0) await new Promise((ok) => setTimeout(ok, 20));
+}
+
+// A change made just before the tab closes is not lost.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer !== undefined) void saveNow();
+});
 
 async function loadProject() {
   try {
@@ -504,7 +636,17 @@ async function loadProject() {
     const r = await fetch('/api/project');
     if (r.ok) {
       const text = await r.text();
-      const project = sanitizeProject(JSON.parse(text));
+      const read = readProject(text);
+      const project = read.project;
+      if (read.newer) {
+        readOnly = true;
+        setMessage(`Made by a newer version of CHart (file version ${read.from}, this app reads ${PROJECT_VERSION}). Opened read-only: nothing is saved.`, true);
+      } else if (read.from < PROJECT_VERSION) {
+        backup = { file: `project.v${read.from}.json`, text };
+        setMessage(`Opened a version ${read.from} file and brought it up to version ${PROJECT_VERSION}${read.notes.length ? ` (${read.notes.join('; ')})` : ''}. The old file is kept as ${backup.file}.`);
+      } else if (read.notes.length) {
+        setMessage(read.notes.join(' '), true);
+      }
       // The saved history picks up where it left off, as long as it ends on this project.
       const h = await fetch('/api/files/history.json');
       const saved = h.ok ? parseHistory(await h.text()) : null;
@@ -512,6 +654,8 @@ async function loadProject() {
       show(history.present, false);
     }
     await loadSnapshots();
+    state.projectName = status.project;
+    await listProjects(status.project);
     if (!status.fontmake.available) {
       buildButton.disabled = true;
       buildButton.title = 'fontmake not found: run npm run setup:fontmake';
@@ -533,13 +677,14 @@ function download(name: string, data: ArrayBuffer) {
 }
 
 $<HTMLButtonElement>('export-otf').addEventListener('click', async () => {
-  const src = toFontSource(state.model);
+  const src = toFontSource(state.model, fontInfoOf(state.project));
   const bytes = buildOtf(src, await getEngine());
   const name = fontFileName(src, 'otf');
   try {
     const r = await fetch(`/api/files/exports/${name}`, { method: 'PUT', body: bytes });
     if (!r.ok) throw new Error();
-    setMessage(`Saved ${(await r.json()).path}`);
+    const problems = namingProblems(fontInfoOf(state.project));
+    setMessage(`Saved ${(await r.json()).path}${problems.length ? `. ${problems.join(' ')}` : ''}`, problems.length > 0);
   } catch {
     download(name, bytes);
     setMessage(`Downloaded ${name}`);
@@ -551,10 +696,15 @@ buildButton.addEventListener('click', async () => {
   buildButton.disabled = true;
   setMessage('Building with fontmake…');
   try {
-    const src = toFontSource(state.model);
+    const src = toFontSource(state.model, fontInfoOf(state.project));
     const r = await fetch('/api/build', { method: 'POST', body: JSON.stringify({ name: postScriptName(src), ufo: writeUfo(src) }) });
     const body = await r.json();
-    if (body.ok) setMessage(`Built ${body.outputs.map((p: string) => p.split(/[\\/]/).pop()).join(', ')} in ${body.outputs[0]?.replace(/[\\/][^\\/]*$/, '')}`);
+    if (body.ok) {
+      const built = (body.outputs as string[]).filter((p) => p.includes(postScriptName(src)));
+      const failed = ((body.checks ?? []) as { path: string; ok: boolean; problems: string[] }[]).filter((c) => !c.ok);
+      const checked = body.checks ? (failed.length ? `. Checks failed: ${failed.map((c) => `${c.path.split(/[\\/]/).pop()}: ${c.problems.join('; ')}`).join(' · ')}` : '. Install checks passed') : '';
+      setMessage(`Built ${built.map((p) => p.split(/[\\/]/).pop()).join(', ')} in ${built[0]?.replace(/[\\/][^\\/]*$/, '')}, from the UFO beside it in exports${checked}`, failed.length > 0);
+    }
     else setMessage(body.error ?? body.log ?? 'Build failed', true);
   } catch {
     setMessage('File server not running. Start the app with npm run dev.', true);
@@ -589,10 +739,13 @@ Object.assign(window, {
     savedAll: () => saveTimer === undefined && saving === 0,
     editorPoint: (key: string, name: string) => editor.pointOf(key, name),
     editorPointAt: (x: number, y: number) => editor.pointAt(x, y),
+    /** True once the project folder has been read. */
+    loaded: false,
   },
 });
 listSnapshots();
 showHistory();
 await loadProject();
+(window as unknown as { sansBuilder: { loaded: boolean } }).sansBuilder.loaded = true;
 proof.layout();
 proof.schedule(performance.now());

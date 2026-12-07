@@ -28,6 +28,9 @@ export interface FontReport {
   unitsPerEm: number;
   glyphs: Record<string, { advance: number; area: number; bounds: number[] | null; contours: number }>;
   ots: { ok: boolean | null; log: string };
+  /** Phase 6: facts an installer and a font menu read (check_font.py, install_checks). */
+  install: { fsType: number; weightClass: number; fsSelection: number; macStyle: number; winAscent: number; winDescent: number; yMax: number; yMin: number; version: number };
+  warnings: string[];
 }
 
 /** Runs scripts/check_font.py (fontTools + OTS) on compiled fonts. */

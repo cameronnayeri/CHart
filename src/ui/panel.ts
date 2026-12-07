@@ -10,6 +10,7 @@ import { type ParamDef, type PartType, SCHEMA, decimals } from '../core/schema.t
 import { createResolver } from '../core/resolve.ts';
 import { PART_INFO } from '../core/parts/index.ts';
 import { ALTERNATES } from '../core/recipes.ts';
+import { type FontInfoKey, FONT_INFO_DEFAULTS, fontInfoOf, namingProblems } from '../core/naming.ts';
 import type { Side } from '../core/spacing.ts';
 import type { Letter } from '../core/assemble.ts';
 import type { State } from './state.ts';
@@ -32,6 +33,10 @@ export interface PanelActions {
   resetWholeLetter(): void;
   /** Choose the selected letter's construction (an alternate recipe). */
   setRecipe(choice: string): void;
+  /** Set a font name (phase 6). Empty goes back to the default. */
+  setFontInfo(key: FontInfoKey, value: string): void;
+  /** Set the brief: what the font is for, and at what size. */
+  setBrief(brief: { use?: string; size?: number }): void;
   /** A scrub starts and ends: one step of undo. */
   begin(): void;
   end(): void;
@@ -44,6 +49,13 @@ interface SideRow {
   input: HTMLInputElement;
   inherited: HTMLSpanElement;
   resetButton: HTMLButtonElement;
+}
+
+/** A text row: a font name or the brief. Committed with Enter or on leaving the field. */
+interface TextRow {
+  id: string;
+  input: HTMLInputElement;
+  read: (state: State) => string;
 }
 
 interface Row {
@@ -67,7 +79,9 @@ const UNIT: Record<ParamDef['unit'], string> = { units: 'font units', ratio: 'ra
 export function createPanel(root: HTMLElement, actions: PanelActions) {
   let rows: Row[] = [];
   let sideRows: SideRow[] = [];
+  let textRows: TextRow[] = [];
   let built = '';
+  let namesAbout: HTMLSpanElement | null = null;
 
   const group = (title: string, about?: string, into: HTMLElement = root) => {
     const el = document.createElement('div');
@@ -236,6 +250,51 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     return { side, scope, el, input, inherited, resetButton };
   };
 
+  /**
+   * Font names and the brief (phase 6). Typing is kept until Enter or until the field
+   * is left, so a name is one step of undo; Escape puts the stored value back.
+   */
+  const makeTextRow = (id: string, label: string, title: string, read: (state: State) => string, commit: (v: string) => void, placeholder = ''): TextRow => {
+    const el = document.createElement('div');
+    el.className = 'text-row';
+    const l = document.createElement('label');
+    l.textContent = label;
+    l.htmlFor = id;
+    l.title = title;
+    const input = document.createElement('input');
+    input.id = id;
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = placeholder;
+    let stored = '';
+    input.addEventListener('focus', () => (stored = input.value));
+    const done = () => {
+      if (input.value !== stored) commit(input.value);
+      stored = input.value;
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // view keys stay out of names
+      if (e.key === 'Enter') done();
+      else if (e.key === 'Escape') {
+        input.value = stored;
+        input.blur();
+      } else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'y')) {
+        // Undo works here as in every other field: put the window's handler back in charge.
+        input.blur();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }));
+        e.preventDefault();
+      }
+    });
+    input.addEventListener('blur', done);
+    el.append(l, input);
+    root.append(el);
+    return { id, input, read };
+  };
+
+  const fontField = (key: FontInfoKey, label: string, title: string) =>
+    makeTextRow(`font-${key}`, label, title, (st) => st.project.font?.[key] ?? '', (v) => actions.setFontInfo(key, v), FONT_INFO_DEFAULTS[key]);
+
   /** Rebuild the rows when the selected letter or the Show setting changed. */
   const build = (state: State) => {
     const letter = state.model.byName[state.selected];
@@ -245,13 +304,53 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     const offsets = SCHEMA.filter((d) => state.project.letters[state.selected]?.offsets?.[d.id] !== undefined);
     const edits = JSON.stringify([Object.keys(state.project.letters[state.selected] ?? {}), Object.keys(state.project.letters[state.selected]?.nodes ?? {}).length, partTypes.map((t) => Object.keys(state.project.parts[t]?.nodes ?? {}).length)]);
     const recipe = state.project.letters[state.selected]?.recipe ?? '';
-    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}`;
+    const filter = state.filter.trim().toLowerCase();
+    const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}|${filter}`;
     if (key === built) return;
     built = key;
     const scroll = root.scrollTop;
     root.textContent = '';
     rows = [];
     sideRows = [];
+    textRows = [];
+    namesAbout = null;
+    if (filter) {
+      // Filtering searches every parameter by name and id, whatever the letter reads
+      // and whatever Show says.
+      const match = SCHEMA.filter((d) => d.label.toLowerCase().includes(filter) || d.id.toLowerCase().includes(filter));
+      for (const g of ['Font', 'Traits', 'Part', 'Spacing'] as const) {
+        const defs = match.filter((d) => d.group === g);
+        if (g === 'Part') {
+          for (const part of [...new Set(defs.map((d) => d.part!))]) {
+            group(`Part: ${part}`);
+            for (const d of defs.filter((x) => x.part === part)) rows.push(makeRow(d));
+          }
+        } else if (defs.length && (g !== 'Spacing' || state.scope === 'all')) {
+          group(g);
+          for (const d of defs) rows.push(makeRow(d));
+        }
+      }
+      if (!rows.length) group(`Nothing called "${state.filter.trim()}"`);
+      root.scrollTop = 0;
+      return;
+    }
+    // Names and the brief, first: what the font is called, what it is for, at what size.
+    const names = group('Name and brief');
+    namesAbout = document.createElement('span');
+    namesAbout.className = 'about';
+    names.append(namesAbout);
+    textRows.push(fontField('family', 'Family', 'Family name, as font menus show it'));
+    textRows.push(fontField('style', 'Style', 'Style name: Regular, Bold, Light, Text. Regular and Bold join the family in four-style menus; any other style is its own family there'));
+    if (state.showAll) {
+      textRows.push(fontField('version', 'Version', 'Version, with three digits after the point: 1.000'));
+      textRows.push(fontField('designer', 'Designer', 'Written into the font\'s name table'));
+      textRows.push(fontField('copyright', 'Copyright', 'Written into the font\'s name table'));
+    }
+    textRows.push(makeTextRow('brief-use', 'For', 'The brief: what the font is for', (st) => st.project.brief.use, (v) => actions.setBrief({ use: v }), 'what it is for'));
+    textRows.push(makeTextRow('brief-size', 'At size', 'The brief: the size it will be read at, in points. The proof opens at this size', (st) => String(st.project.brief.size), (v) => {
+      const n = Number(v.trim().replace(',', '.'));
+      if (Number.isFinite(n) && n > 0) actions.setBrief({ size: n });
+    }));
     const visible = (d: ParamDef) => state.showAll || d.defaultView;
     for (const g of ['Font', 'Traits'] as const) {
       const defs = SCHEMA.filter((d) => d.group === g && visible(d));
@@ -330,6 +429,12 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
   /** Bring every row up to date with the project. The field being typed in is left alone. */
   const refresh = (state: State) => {
     build(state);
+    for (const t of textRows) if (document.activeElement !== t.input) t.input.value = t.read(state);
+    if (namesAbout) {
+      const problems = namingProblems(fontInfoOf(state.project));
+      namesAbout.textContent = problems.join(' ');
+      namesAbout.classList.toggle('warn', problems.length > 0);
+    }
     const font = createResolver(state.project);
     const own = createResolver(state.project, state.selected);
     for (const row of rows) {

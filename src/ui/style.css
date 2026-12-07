@@ -126,8 +126,10 @@ main {
 
 #panel {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
   border-right: 1px solid var(--line);
 }
 
@@ -508,4 +510,120 @@ select:focus-visible {
 
 .recipe-row select {
   grid-column: 2 / 5;
+}
+
+/* Phase 6: names and the brief, the filter, and the print proof. */
+.text-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 162px;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 12px;
+}
+
+.text-row label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text-row input,
+#filter,
+#save-as-name {
+  width: 100%;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 1px 4px;
+}
+
+/* The filter has its own line under the panel head. */
+.filter-row {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+#save-as-name {
+  width: 14em;
+}
+
+.text-row input:hover,
+#filter:hover {
+  border-color: var(--muted);
+}
+
+.group .about.warn {
+  color: var(--changed);
+}
+
+#print-sheet {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 15mm;
+  }
+
+  body {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+    color: #000;
+  }
+
+  body > *:not(#print-sheet) {
+    display: none !important;
+  }
+
+  #print-sheet {
+    display: block;
+    color: #000;
+    font-family: system-ui, sans-serif;
+    font-size: 8pt;
+  }
+
+  .print-head,
+  .print-label {
+    color: #555;
+    margin: 0 0 2mm;
+  }
+
+  .print-head {
+    border-bottom: 1px solid #000;
+    padding-bottom: 2mm;
+    margin-bottom: 6mm;
+  }
+
+  .print-alphabet,
+  .print-words {
+    margin: 0 0 4mm;
+    line-height: 1.1 !important;
+  }
+
+  .print-body {
+    margin: 0 0 6mm;
+    columns: 2;
+    column-gap: 8mm;
+  }
+
+  .print-columns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6mm;
+    margin-bottom: 6mm;
+  }
+
+  .print-columns p {
+    margin: 0;
+  }
+
+  .print-waterfall {
+    white-space: nowrap;
+    overflow: hidden;
+    line-height: 1.25 !important;
+  }
 }

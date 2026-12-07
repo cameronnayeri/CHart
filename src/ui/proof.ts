@@ -10,6 +10,7 @@ import type { BooleanEngine } from '../core/boolean.ts';
 import { toFontSource } from '../core/assemble.ts';
 import { buildOtf } from '../core/otf.ts';
 import { wordsFor } from '../core/words.ts';
+import { fontInfoOf } from '../core/naming.ts';
 import type { State } from './state.ts';
 
 /** Waterfall sizes in points. The brief's size is added if it is not one of these. */
@@ -184,6 +185,63 @@ export function createProof(els: ProofElements, getState: () => State, getEngine
     layout();
   });
 
+  /**
+   * The print proof (phase 6): one page set in the live font, for reading on paper. The
+   * sheet is hidden on screen and is all that prints (style.css, @media print).
+   */
+  const fillPrint = (sheet: HTMLElement) => {
+    const st = getState();
+    const name = fontInfoOf(st.project);
+    const family = els.text.style.fontFamily;
+    const letters = st.model.letters.map((l) => l.name).sort();
+    const text = els.text.value.trim() || proofText(st.model.letters.map((l) => l.name));
+    const brief = st.project.brief;
+    sheet.textContent = '';
+    const add = (tag: string, cls: string, content: string, pt?: number) => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = content;
+      if (pt) el.style.fontSize = `${pt}pt`;
+      if (cls.includes('print-text')) {
+        el.style.fontFamily = family;
+        el.style.lineHeight = String(settings.leading);
+      }
+      sheet.append(el);
+      return el;
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    add('div', 'print-head', `${name.family} ${name.style}  ·  version ${name.version}  ·  ${today}${brief.use ? `  ·  for ${brief.use}` : ''}  ·  read at ${brief.size} pt`);
+    add('div', 'print-text print-alphabet', letters.join(''), 40);
+    add('div', 'print-text print-words', 'hamburgefonstiv nnoonoon', 28);
+    add('div', 'print-label', `${brief.size} pt, line spacing ${settings.leading.toFixed(2)}`);
+    add('p', 'print-text print-body', text, brief.size);
+    // Three smaller and larger sizes beside the brief's, a few lines each, so the page is one page.
+    const sizes = [8, 9, 10, 11, 12].filter((x) => Math.abs(x - brief.size) > 0.25).slice(0, 3);
+    const excerpt = text.slice(0, 260).replace(/\s+\S*$/, '');
+    const cols = document.createElement('div');
+    cols.className = 'print-columns';
+    sheet.append(cols);
+    for (const pt of sizes) {
+      const col = document.createElement('div');
+      const label = document.createElement('div');
+      label.className = 'print-label';
+      label.textContent = `${pt} pt`;
+      const body = document.createElement('p');
+      body.className = 'print-text';
+      body.textContent = excerpt;
+      body.style.fontSize = `${pt}pt`;
+      body.style.fontFamily = family;
+      body.style.lineHeight = String(settings.leading);
+      col.append(label, body);
+      cols.append(col);
+    }
+    const sample = text.split(/\s+/).slice(0, 8).join(' ');
+    for (const pt of [14, 18, 24, 36]) {
+      const row = add('div', 'print-text print-waterfall', sample, pt);
+      row.dataset.pt = String(pt);
+    }
+  };
+
   layout();
-  return { info, schedule, layout };
+  return { info, schedule, layout, fillPrint };
 }

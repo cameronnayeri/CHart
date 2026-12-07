@@ -220,7 +220,9 @@ describe.skipIf(!pw)('the app in a browser', () => {
   it('exports an OTF of the current letters to the project folder', async () => {
     await page.click('#export-otf');
     await page.waitForFunction(() => document.getElementById('status-right')!.textContent!.includes('Saved'));
-    const bytes = readFileSync(join(projectDir, 'exports/SansBuilderTest-Regular.otf'));
+    // Phase 6: the file is named after the font, which is "Untitled Regular" until it is
+    // named in the panel (it was the fixed "Sans Builder Test" until then).
+    const bytes = readFileSync(join(projectDir, 'exports/Untitled-Regular.otf'));
     expect(bytes.subarray(0, 4).toString('latin1')).toBe('OTTO');
     expect(errors).toEqual([]);
   });

@@ -5,7 +5,8 @@
 import { Font, Glyph, Path } from 'opentype.js';
 import type { Shape } from './geometry.ts';
 import type { BooleanEngine } from './boolean.ts';
-import { type FontSource, postScriptName } from './font.ts';
+import { type FontSource, clipBounds, infoOfSource, postScriptName } from './font.ts';
+import { styleMapOf } from './naming.ts';
 
 /** Round to whole font units, as both CFF and UFO output expect. */
 const r = (n: number) => Math.round(n);
@@ -38,27 +39,46 @@ export function buildOtf(src: FontSource, engine: BooleanEngine): ArrayBuffer {
         path: shapeToPath(engine.union(g.contours)),
       }),
   );
+  const info = infoOfSource(src);
+  const menu = styleMapOf(info);
+  const clip = clipBounds(src);
+  const menuStyle = menu.style === 'bold' ? 'Bold' : 'Regular';
   const font = new Font({
-    familyName: src.familyName,
-    styleName: src.styleName,
+    // Names follow the four-style menu model, as the UFO's do (naming.ts).
+    familyName: menu.family,
+    styleName: menuStyle,
+    fullName: `${src.familyName} ${src.styleName}`,
     unitsPerEm: src.upm,
     ascender: src.ascender,
     descender: src.descender,
     postScriptName: postScriptName(src),
-    designer: src.designer,
+    designer: src.designer || undefined,
+    copyright: src.copyright || undefined,
     version: `Version ${src.version}`,
-    weightClass: 400,
+    weightClass: menu.weightClass,
+    // Bold or regular by the menu model, not by weight: a Semibold is its own family's Regular.
+    fsSelection: menu.style === 'bold' ? 32 : 64,
     glyphs,
     tables: {
       os2: {
         sxHeight: src.xHeight,
         sCapHeight: src.capHeight,
-        // Clipping bounds on Windows: cover the full ascender and descender, not just the glyphs drawn so far.
-        usWinAscent: src.ascender,
-        usWinDescent: -src.descender,
+        // Clipping bounds on Windows: cover the ascender and descender and every glyph.
+        usWinAscent: clip.ascent,
+        usWinDescent: clip.descent,
+        fsType: 0,
       },
     },
   });
+  // The typographic family and style: the real family, whatever the menu model says.
+  for (const platform of ['unicode', 'macintosh', 'windows'] as const) {
+    const names = (font.names as unknown as Record<string, Record<string, { en: string }>>)[platform];
+    names.preferredFamily = { en: src.familyName };
+    names.preferredSubfamily = { en: src.styleName };
+  }
+  // opentype.js sets head.macStyle bold from the weight when it writes; it must agree
+  // with the menu model instead (OS/2 keeps the real weight class).
+  (font as unknown as { weightClass: number }).weightClass = menu.style === 'bold' ? 700 : 400;
   return font.toArrayBuffer();
 }
 

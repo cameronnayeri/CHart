@@ -17,6 +17,7 @@ import {
   type Side, type SideMeasure, type Zone, ROWS, autoSidebearing, counterArea, measureFromRows, moveMeasure, rows, scanRows, sideClassOf, zoneExtremes,
 } from './spacing.ts';
 import { type FontSource, type GlyphSource, notdef } from './font.ts';
+import { type FontInfo, FONT_INFO_DEFAULTS } from './naming.ts';
 
 export { LETTERS };
 
@@ -627,7 +628,11 @@ export function buildModel(project: Project, cache?: PartCache): Model {
 }
 
 /** The model as a font source, for the OTF and UFO writers. */
-export function toFontSource(model: Model, names = { familyName: 'Sans Builder Test', styleName: 'Regular' }): FontSource {
+export function toFontSource(model: Model, names: Partial<FontInfo> | { familyName: string; styleName: string } = FONT_INFO_DEFAULTS): FontSource {
+  // Phases 1 to 5 passed { familyName, styleName }; phase 6 passes the project's FontInfo.
+  const info: FontInfo = 'familyName' in names
+    ? { ...FONT_INFO_DEFAULTS, family: names.familyName, style: names.styleName }
+    : { ...FONT_INFO_DEFAULTS, ...names };
   const space: GlyphSource = { name: 'space', unicodes: [0x20], advance: Math.round(model.space), contours: [] };
   const glyphs: GlyphSource[] = model.letters.map((l) => ({
     name: l.name,
@@ -636,9 +641,11 @@ export function toFontSource(model: Model, names = { familyName: 'Sans Builder T
     contours: l.contours,
   }));
   return {
-    ...names,
-    version: '0.001',
-    designer: 'Cameron Nayeri',
+    familyName: info.family,
+    styleName: info.style,
+    version: info.version,
+    designer: info.designer,
+    copyright: info.copyright,
     upm: model.metrics.upm,
     xHeight: Math.round(model.metrics.xHeight),
     // No capitals until phase 7. A plausible value keeps apps that read it happy.

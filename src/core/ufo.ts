@@ -3,7 +3,8 @@
 // overlaps when it compiles release fonts, and Glyphs or Fontra can open it as is.
 
 import type { Contour } from './geometry.ts';
-import { type FontSource, type GlyphSource, postScriptName } from './font.ts';
+import { type FontSource, type GlyphSource, clipBounds, infoOfSource, postScriptName } from './font.ts';
+import { styleMapOf, versionParts } from './naming.ts';
 
 export type FileMap = Record<string, string>;
 
@@ -15,7 +16,7 @@ const PLIST_HEAD =
   '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
   '<plist version="1.0">\n';
 
-type PlistValue = string | number | boolean | PlistValue[] | { [k: string]: PlistValue };
+export type PlistValue = string | number | boolean | PlistValue[] | { [k: string]: PlistValue };
 
 function plistValue(v: PlistValue, indent: string): string {
   if (typeof v === 'string') return `${indent}<string>${esc(v)}</string>\n`;
@@ -71,27 +72,45 @@ export function glif(g: GlyphSource): string {
 
 /** All files of the UFO, keyed by path relative to the .ufo folder. */
 export function writeUfo(src: FontSource): FileMap {
-  const [major, minor] = src.version.split('.').map((x) => parseInt(x, 10));
+  const info = infoOfSource(src);
+  const { major, minor } = versionParts(info);
+  const menu = styleMapOf(info);
+  const clip = clipBounds(src);
   const files: FileMap = {};
-  files['metainfo.plist'] = plist({ creator: 'com.cameronnayeri.sanstypefacebuilder', formatVersion: 3 });
-  files['fontinfo.plist'] = plist({
+  files['metainfo.plist'] = plist({ creator: 'com.cameronnayeri.chart', formatVersion: 3 });
+  const fontinfo: Record<string, PlistValue> = {
     familyName: src.familyName,
     styleName: src.styleName,
-    styleMapFamilyName: src.familyName,
-    styleMapStyleName: 'regular',
-    versionMajor: major || 0,
-    versionMinor: minor || 0,
+    // The four-style menu model (naming.ts): a style other than Regular or Bold is its own family there.
+    styleMapFamilyName: menu.family,
+    styleMapStyleName: menu.style,
+    versionMajor: major,
+    versionMinor: minor,
     unitsPerEm: src.upm,
     xHeight: src.xHeight,
     capHeight: src.capHeight,
     ascender: src.ascender,
     descender: src.descender,
-    openTypeNameDesigner: src.designer,
-    openTypeOS2WeightClass: 400,
-    openTypeOS2WinAscent: src.ascender,
-    openTypeOS2WinDescent: -src.descender,
+    openTypeHheaAscender: src.ascender,
+    openTypeHheaDescender: src.descender,
+    openTypeHheaLineGap: 0,
+    openTypeOS2TypoAscender: src.ascender,
+    openTypeOS2TypoDescender: src.descender,
+    openTypeOS2TypoLineGap: 0,
+    openTypeOS2WinAscent: clip.ascent,
+    openTypeOS2WinDescent: clip.descent,
+    openTypeOS2WeightClass: menu.weightClass,
+    // Installable embedding: every app may use the font.
+    openTypeOS2Type: [],
     postscriptFontName: postScriptName(src),
-  });
+  };
+  if (menu.family !== src.familyName) {
+    fontinfo.openTypeNamePreferredFamilyName = src.familyName;
+    fontinfo.openTypeNamePreferredSubfamilyName = src.styleName;
+  }
+  if (src.designer) fontinfo.openTypeNameDesigner = src.designer;
+  if (src.copyright) fontinfo.copyright = src.copyright;
+  files['fontinfo.plist'] = plist(fontinfo);
   files['lib.plist'] = plist({ 'public.glyphOrder': src.glyphs.map((g) => g.name) });
   files['layercontents.plist'] = plist([['public.default', 'glyphs']]);
   const contents: Record<string, string> = {};

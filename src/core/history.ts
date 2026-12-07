@@ -8,7 +8,8 @@
 // A gesture (a drag in the editor, a scrub of a value) is one step: its first change
 // is pushed, the rest replace it.
 
-import { type Project, sanitizeProject, serializeProject } from './project.ts';
+import { type Project, serializeProject } from './project.ts';
+import { migrateProject } from './migrate.ts';
 
 export interface History {
   past: Project[];
@@ -40,7 +41,9 @@ export const canRedo = (h: History) => h.future.length > 0;
 
 /** For history.json in the project folder. */
 export function serializeHistory(h: History): string {
-  return JSON.stringify({ version: 1, past: h.past, present: h.present, future: h.future });
+  // Each step in the project file's own key order, so a history reads back byte for byte.
+  const canon = (p: Project) => JSON.parse(serializeProject(p));
+  return JSON.stringify({ version: 1, past: h.past.map(canon), present: canon(h.present), future: h.future.map(canon) });
 }
 
 /** Read history.json back. Null if it is not a history. */
@@ -48,7 +51,8 @@ export function parseHistory(text: string): History | null {
   try {
     const raw = JSON.parse(text);
     if (!raw || !Array.isArray(raw.past) || !Array.isArray(raw.future) || typeof raw.present !== 'object' || raw.present === null) return null;
-    return { past: raw.past.map(sanitizeProject), present: sanitizeProject(raw.present), future: raw.future.map(sanitizeProject) };
+    // Each step is migrated like project.json, whatever version wrote it.
+    return { past: raw.past.map(migrateProject), present: migrateProject(raw.present), future: raw.future.map(migrateProject) };
   } catch {
     return null;
   }

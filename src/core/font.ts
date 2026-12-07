@@ -3,7 +3,8 @@
 // (see assemble.ts). The hardcoded n stays as a fixed reference for the export tests
 // and the boolean spike.
 
-import { type Contour, type Shape, pt, line, cubic } from './geometry.ts';
+import { type Contour, type Shape, bounds, pt, line, cubic } from './geometry.ts';
+import { type FontInfo, postScriptNameOf } from './naming.ts';
 
 export interface GlyphSource {
   name: string;
@@ -18,6 +19,7 @@ export interface FontSource {
   styleName: string;
   version: string;
   designer: string;
+  copyright?: string;
   upm: number;
   xHeight: number;
   capHeight: number;
@@ -71,9 +73,14 @@ export const notdef: GlyphSource = {
 
 const space: GlyphSource = { name: 'space', unicodes: [0x20], advance: 260, contours: [] };
 
-/** PostScript name, e.g. SansBuilderTest-Regular. Also the base of exported file names. */
+/** PostScript name, e.g. SansBuilderTest-Regular. Also the base of exported file names (naming.ts). */
 export function postScriptName(src: FontSource): string {
-  return `${src.familyName.replace(/\s/g, '')}-${src.styleName.replace(/\s/g, '')}`;
+  return postScriptNameOf(infoOfSource(src));
+}
+
+/** The naming fields of a font source. */
+export function infoOfSource(src: FontSource): FontInfo {
+  return { family: src.familyName, style: src.styleName, version: src.version, designer: src.designer, copyright: src.copyright ?? '' };
 }
 
 export function phase0Font(): FontSource {
@@ -89,4 +96,20 @@ export function phase0Font(): FontSource {
     descender: -220,
     glyphs: [notdef, space, nGlyph],
   };
+}
+
+/**
+ * Vertical extent for the clipping metrics (OS/2 usWinAscent and usWinDescent): the
+ * ascender and descender, or further where a letter reaches past them, so Windows
+ * never clips a glyph.
+ */
+export function clipBounds(src: FontSource): { ascent: number; descent: number } {
+  let yMax = src.ascender, yMin = src.descender;
+  for (const g of src.glyphs) {
+    if (!g.contours.length) continue;
+    const b = bounds(g.contours);
+    yMax = Math.max(yMax, b.yMax);
+    yMin = Math.min(yMin, b.yMin);
+  }
+  return { ascent: Math.ceil(yMax), descent: Math.ceil(-yMin) };
 }

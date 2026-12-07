@@ -1,15 +1,22 @@
 // Local file server for the app. Reads and writes the project folder and runs release builds.
 // Mounted inside the Vite dev server (see vite.config.ts) and also runnable on its own
 // (server/index.ts). It only ever touches files inside the project folder.
+//
+// Phase 6: every font is a folder under the projects folder. The server has one open
+// at a time; it can open another, create one, or save the open one as a copy, and it
+// remembers the last one opened in `<projects folder>/.chart-last`.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
-import { findFontmake, buildWithFontmake, type FontmakeInfo } from './fontmake.ts';
+import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { findFontmake, buildWithFontmake, checkReleaseFonts, type FontmakeInfo } from './fontmake.ts';
 
 export interface ApiOptions {
-  /** Folder holding project.json, snapshots/ and exports/. */
+  /** Folder holding project.json, snapshots/ and exports/: the one open at start. */
   projectDir: string;
+  /** Folder holding every project folder. Without it, only projectDir can be open. */
+  projectsRoot?: string;
   /** Repository root, used to find the fontmake virtual environment. */
   repoRoot: string;
 }
@@ -45,16 +52,83 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+let tmpCounter = 0;
+
+/** Write a file whole: to a temporary file first, then renamed over the old one. */
+async function writeWhole(full: string, data: Buffer | string) {
+  await mkdir(dirname(full), { recursive: true });
+  const tmp = `${full}.tmp-${process.pid}-${++tmpCounter}`;
+  try {
+    await writeFile(tmp, data);
+    await rename(tmp, full);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
+}
+
 async function writeInside(projectDir: string, rel: string, data: Buffer | string): Promise<string> {
   const full = safePath(projectDir, rel);
   if (!full) throw Object.assign(new Error(`Path is outside the project folder: ${rel}`), { status: 403 });
-  await mkdir(dirname(full), { recursive: true });
-  await writeFile(full, data);
+  await writeWhole(full, data);
   return full;
 }
 
+const LAST = '.chart-last';
+
+/** A project folder name: starts with a letter or digit, then letters, digits, spaces, dots, hyphens and underscores, 64 at most. */
+export const validProjectName = (name: unknown): name is string =>
+  typeof name === 'string' && /^[A-Za-z0-9][\w .-]{0,63}$/.test(name) && !name.endsWith(' ') && !name.endsWith('.');
+
+/** The folder to open at start: the one asked for, else the last one opened, else `untitled`. */
+export function initialProject(projectsRoot: string, asked: string | undefined): string {
+  if (asked) return resolve(asked);
+  try {
+    const last = readFileSync(join(projectsRoot, LAST), 'utf8').trim();
+    if (validProjectName(last) && existsSync(join(projectsRoot, last))) return resolve(projectsRoot, last);
+  } catch {
+    // none remembered
+  }
+  return resolve(projectsRoot, 'untitled');
+}
+
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+
 export function createApi(opts: ApiOptions) {
-  const projectDir = resolve(opts.projectDir);
+  let projectDir = resolve(opts.projectDir);
+  const projectsRoot = opts.projectsRoot ? resolve(opts.projectsRoot) : null;
+
+  /** The folder for a project name, checked. */
+  const folderOf = (name: unknown): string => {
+    if (!projectsRoot) throw fail(400, 'No projects folder: only one project can be open');
+    if (!validProjectName(name)) throw fail(400, `Not a usable folder name: ${JSON.stringify(name)}`);
+    return join(projectsRoot, name);
+  };
+  const switchTo = async (dir: string) => {
+    projectDir = dir;
+    if (projectsRoot) await writeWhole(join(projectsRoot, LAST), basename(dir) + '\n');
+  };
+  const listProjects = async () => {
+    if (!projectsRoot) return [{ name: basename(projectDir), family: null, modified: null }];
+    const out: { name: string; family: string | null; modified: string | null }[] = [];
+    for (const e of await readdir(projectsRoot, { withFileTypes: true }).catch(() => [])) {
+      if (!e.isDirectory() || !validProjectName(e.name)) continue;
+      const file = join(projectsRoot, e.name, 'project.json');
+      try {
+        const info = await stat(file);
+        let family: string | null = null;
+        try {
+          family = JSON.parse(await readFile(file, 'utf8'))?.font?.family ?? null;
+        } catch {
+          // unreadable: still listed, the app opens it as far as it can
+        }
+        out.push({ name: e.name, family, modified: info.mtime.toISOString() });
+      } catch {
+        // no project.json: not a project folder
+      }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  };
   let fontmake: Promise<FontmakeInfo> | null = null;
   const getFontmake = () => (fontmake ??= findFontmake(opts.repoRoot));
 
@@ -64,7 +138,41 @@ export function createApi(opts: ApiOptions) {
     const route = `${req.method} ${url.pathname}`;
     try {
       if (route === 'GET /api/status') {
-        return send(res, 200, { projectDir, fontmake: await getFontmake() });
+        return send(res, 200, { projectDir, project: basename(projectDir), fontmake: await getFontmake() });
+      }
+
+      if (route === 'GET /api/projects') {
+        return send(res, 200, { current: basename(projectDir), projects: await listProjects() });
+      }
+
+      // POST /api/projects/open { name }
+      if (route === 'POST /api/projects/open') {
+        const { name } = JSON.parse((await readBody(req)).toString('utf8'));
+        const dir = folderOf(name);
+        if (!existsSync(join(dir, 'project.json'))) throw fail(404, `No project called ${name}`);
+        await switchTo(dir);
+        return send(res, 200, { ok: true, current: name });
+      }
+
+      // POST /api/projects/create { name, project }: a new folder holding this project.json
+      // POST /api/projects/save-as { name }: a copy of the open folder, without its exports
+      if (route === 'POST /api/projects/create' || route === 'POST /api/projects/save-as') {
+        const body = JSON.parse((await readBody(req)).toString('utf8'));
+        const dir = folderOf(body.name);
+        if (existsSync(dir)) throw fail(409, `${body.name} exists already`);
+        if (route === 'POST /api/projects/create') {
+          if (typeof body.project !== 'string') throw fail(400, 'No project to create');
+          JSON.parse(body.project);
+          await writeWhole(join(dir, 'project.json'), body.project);
+        } else {
+          await mkdir(dir, { recursive: true });
+          for (const e of await readdir(projectDir, { withFileTypes: true })) {
+            if (e.name === 'exports' || e.name.includes('.tmp-')) continue;
+            await cp(join(projectDir, e.name), join(dir, e.name), { recursive: true });
+          }
+        }
+        await switchTo(dir);
+        return send(res, 200, { ok: true, current: body.name });
       }
 
       if (route === 'GET /api/project') {
@@ -134,7 +242,9 @@ export function createApi(opts: ApiOptions) {
         const outDir = safePath(projectDir, 'exports/release')!;
         await mkdir(outDir, { recursive: true });
         const result = await buildWithFontmake(fm.path, ufoDir, outDir);
-        return send(res, 200, { ...result, ufo: ufoDir });
+        // Phase 6: every release font is checked for what installers and font menus need.
+        const checks = result.ok ? await checkReleaseFonts(opts.repoRoot, result.outputs.filter((o) => o.includes(name))) : null;
+        return send(res, 200, { ...result, ufo: ufoDir, checks });
       }
 
       return send(res, 404, { error: `No route for ${route}` });

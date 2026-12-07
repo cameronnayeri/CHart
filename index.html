@@ -9,7 +9,10 @@
   <body>
     <header>
       <span>CHart</span>
-      <span class="muted">Phase 5</span>
+      <span class="muted">Phase 6</span>
+      <select id="project" aria-label="Project folder" title="The open project: a folder in projects/. Choose another to open it"></select>
+      <button id="save-as" type="button" title="Save the open project as a new folder, with its history and snapshots">Save as</button>
+      <input id="save-as-name" type="text" spellcheck="false" autocomplete="off" aria-label="Name of the new project folder" placeholder="Folder name, Enter to save" hidden />
       <select id="preset" aria-label="Start a new font from a preset" title="Start a new font from a preset. Undo brings back the one before"></select>
       <span class="spacer"></span>
       <button id="undo" type="button" title="Undo (Cmd+Z or Ctrl+Z)">Undo</button>
@@ -29,6 +32,7 @@
           <button id="scope" type="button" title="What a typed value changes: every letter that shares it, or the selected letter only">Edit: all letters</button>
           <button id="show-all" type="button">Show: default</button>
         </div>
+        <div class="filter-row"><input id="filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter parameters" aria-label="Filter parameters by name" title="Type part of a parameter's name to show only those, from every group. Escape clears" /></div>
         <div id="rows"></div>
       </section>
       <section id="work">
@@ -58,6 +62,7 @@
         <input id="proof-leading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" />
         <span class="spacer"></span>
         <span id="proof-status" class="muted"></span>
+        <button id="proof-print" type="button" title="Print a proof page set in the font: the alphabet, text at the brief's size and a waterfall">Print</button>
         <button id="proof-toggle" type="button">Hide</button>
       </div>
       <div id="proof-body">
@@ -65,6 +70,7 @@
         <div id="proof-waterfall" aria-label="Size waterfall"></div>
       </div>
     </section>
+    <section id="print-sheet" aria-hidden="true"></section>
     <footer>
       <span id="status-left"></span>
       <span class="spacer"></span>
