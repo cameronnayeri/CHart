@@ -97,6 +97,17 @@ The file carries a version number. A file from an older version is brought up to
 
 When a value asks for a shape that cannot be drawn (a join above the top of the counter, a stroke thicker than the letter is tall), the generator holds it at the nearest shape that can, and the status line says what it held, in orange.
 
+## The web version
+
+The same app runs in a browser alone at https://cameronnayeri.github.io/CHart/, published from `main` by `.github/workflows/pages.yml` (`npm run build:web` makes it in `dist/`).
+
+It has no project folder and no fontmake, so:
+
+- Work is saved in the browser it was done in: the project, its undo history, snapshots, the sketch and the reference font. Clearing the site's data removes it.
+- **Download this project** in the project menu gives one zip of the project folder. **Open a project file** takes that zip, a project folder zipped on a computer, or a bare `project.json`, and opens it beside what is there. That is how a project moves between the web and a computer (unzip it into `projects/`), and how to keep a copy.
+- Exports are downloads. Every glyph as SVG is one zip.
+- Release downloads the UFO as a zip, and Variable the designspace with its three UFOs. Building OTF, TTF and the variable font from them with fontmake needs the app on a computer. Export OTF works as it does there.
+
 ## Tests
 
 ```sh
@@ -136,6 +147,8 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `src/core/aids.ts` | Sketch strokes, locked and hidden layers and the reference font's settings, as `editor.json` |
 | `src/core/reference.ts` | Reading a reference font and fitting one of its glyphs behind a letter |
 | `src/core/svg.ts` | SVG export: a glyph, a line of text, every glyph |
+| `src/core/zip.ts`, `bundle.ts` | Zip files written and read without a library; a project folder as one zip |
+| `src/ui/store.ts` | The web version's project folder: the file server's routes answered from the browser's storage |
 | `src/core/spacing.ts` | The area engine: scanning, side measures, n counter, side classes, gap tolerance |
 | `src/core/words.ts` | Built-in word list, filtered to the letters that exist, and control strings |
 | `src/core/` (rest) | Geometry, boolean engine, OTF and UFO writers, the phase 0 reference n. No DOM access anywhere in core |
@@ -143,5 +156,5 @@ Tests that need fontmake skip with a message if `.venv` is missing. The browser 
 | `server/` | Local file server and the fontmake runner |
 | `scripts/` | fontmake setup, and `check_font.py` (fontTools and OTS checks on compiled fonts, with the install checks) |
 | `spikes/boolean/` | Comparison of PathKit, CanvasKit and paper.js, with results |
-| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters). Phase 8: `charset.test.ts` (with golden glyphs in `tests/golden/*-phase8.json`), `kerning.test.ts`, `app-kerning.test.ts`. Phase 9: `masters.test.ts` (masters, macros, rules, compatibility, kinks), `variable.test.ts` (designspace, fontTools' interpolation check, the variable TTF from fontmake), `app-masters.test.ts`. Phase 10: `editing.test.ts` (part moves, selection, snapping, handles, sketch, reference font), `app-editor.test.ts` (the editor on screen). After phase 10: `svg.test.ts` and `app-svg.test.ts` (SVG export) |
+| `tests/` | One file per check in the Done-when column, plus `part-checks.ts`, the soundness checks every generated shape has to pass. Phase 2: `spacing.test.ts` (engine rules), `spacing-even.test.ts` (nnoonoon at stem 40 to 200, and every pair of letters), `app-spacing.test.ts` (proof timing and the spacing interface), `words.test.ts`. Phase 3: `propagation.test.ts` (the Done-when checks), `transforms.test.ts`, `app-letters.test.ts`, and the resolution-order tests in `resolve.test.ts`. Phase 4: `refine.test.ts`, `history.test.ts`, `app-refine.test.ts`. Phase 5: `golden.test.ts` with its stored outlines in `tests/golden/`, `app-presets.test.ts`, and the bowl, hook, diagonal, dot and spine suites in `parts.test.ts`. Phase 6: `files.test.ts` (versions, migration, naming, reopening), `projects-server.test.ts`, `release.test.ts` (UFO read back, fontmake fonts through the install checks), `app-files.test.ts`. Phase 7: `caps.test.ts` (with golden capitals and figures in `tests/golden/*-caps.json`), the capital and figure pairs in `spacing-even.test.ts`, `app-caps.test.ts`. The review after phase 7: `shapes.test.ts` (the constructions of the redrawn letters). Phase 8: `charset.test.ts` (with golden glyphs in `tests/golden/*-phase8.json`), `kerning.test.ts`, `app-kerning.test.ts`. Phase 9: `masters.test.ts` (masters, macros, rules, compatibility, kinks), `variable.test.ts` (designspace, fontTools' interpolation check, the variable TTF from fontmake), `app-masters.test.ts`. Phase 10: `editing.test.ts` (part moves, selection, snapping, handles, sketch, reference font), `app-editor.test.ts` (the editor on screen). After phase 10: `svg.test.ts` and `app-svg.test.ts` (SVG export), `web-store.test.ts` and `app-web.test.ts` (the web version) |
 | `projects/` | Project folders, one per font. Not tracked by git |

@@ -6,11 +6,11 @@ The state of the project at the end of phase 10 (7 December 2026), for whoever p
 
 CHart is a browser app for designing a sans serif typeface from shared parts. A part (stem, arch, round, bowl, hook, diagonal, spine, dot, crossbar) is generated from parameters. A letter is a recipe of parts, so changing the n's arch changes h, m, r and u too. Spacing is computed from the white beside each letter, tied to the n counter. The ideas come from Cyrus Highsmith (counter-first design, the white shapes, consistency versus caricature across weights).
 
-It runs locally: Vite and TypeScript in the browser, a small Node file server for the project folder, and fontmake in a Python virtual environment for release builds.
+It runs locally: Vite and TypeScript in the browser, a small Node file server for the project folder, and fontmake in a Python virtual environment for release builds. It also runs on the web, in a browser alone, at https://cameronnayeri.github.io/CHart/ (GitHub Pages, published from `main`): there the project is kept in the browser and exports are downloads.
 
 ## Where it stands
 
-Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was added after them at the owner's request. Their Done-when checks pass. The last full run: 42 test files, 975 tests, all passing.
+Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was added after them at the owner's request. Their Done-when checks pass. The last full run: 44 test files, 998 tests, all passing.
 
 | Phase | Commit | In one line |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Every phase in `PLAN.md` (0 to 9) is built, and phase 10, the letter editor, was
 | 8 | `d4fbb7d` | Basic Latin and Windows Western (233 glyphs), accents as components, kerning by side-class groups |
 | 9 | `9cc2437` | Light and Bold masters, weight and optical-size macros, trait weight rules, a Light to Bold variable font |
 | 10 | `78158e4` | The letter editor: parts as layers (select, lock, hide), points, edges and whole shapes selected and moved, this letter only by default, zoom and pan, nudge, typed x and y, smooth handles, snapping, a sketch layer and a reference font |
-| After 10 | see `git log` | A double-click launcher for the Mac, SVG export (`src/core/svg.ts`, the Export SVG menu) |
+| After 10 | see `git log` | A double-click launcher for the Mac, SVG export (`src/core/svg.ts`, the Export SVG menu), the web version (`src/ui/store.ts`, `src/core/zip.ts`, `bundle.ts`, `.github/workflows/pages.yml`) |
 
 The repository is on GitHub at https://github.com/cameronnayeri/CHart (`main`, public). Push there after each commit. `projects/` is not tracked.
 
@@ -92,6 +92,8 @@ Things that are easy to trip over:
 - **Two kinds of edit in a letter.** `letters.x.nodes` (phase 4): a node moved, as a share of its part, applied before parts are placed, so parts built from it follow. `letters.x.moves` (phase 10): a whole part moved, in font units, applied last, so nothing follows. `storeEdits` stores a gesture's worth of both.
 - **`editor.json` is not the project.** Sketches, locked and hidden layers and the reference font live in `src/core/aids.ts` and are saved beside `project.json`. Nothing in `assemble.ts`, `otf.ts` or `ufo.ts` may read them. Sketch undo is kept in `main.ts` beside the project's history, with a list of which history each step went to.
 - **Gestures and undo.** `update` in `main.ts` counts a gesture's first change only when it changed something. Before phase 10 a first move that changed nothing made undo skip a step; snapping made that common.
+- **One app, two places to keep a project.** Every call to the file server goes through `api()` in `main.ts`. On a computer it is `fetch`; in a build made with `VITE_STORE=browser` it is `createLocalApi` (`src/ui/store.ts`), which answers the same routes from IndexedDB. A new route in `server/api.ts` needs its twin there, and a test in `tests/web-store.test.ts`. Never call `fetch('/api/...')` directly.
+- **The header is full.** At a 1280 window it has 15 px to spare. Anything added there wraps it onto a second line and pushes the bottom of the panel out of sight, which fails a phase 2 browser test. New controls go elsewhere (SVG export is by the word strip; the web version's file entries are in the project menu).
 - **Holds.** When a value asks for a shape that cannot be drawn, a generator clamps it and reports a hold in `limits`. Tests require no holds at the presets' Regular. Some remain in the humanist and geometric Bolds and the Light e, listed in `DECISIONS.md`, phase 9.
 
 ## What is left

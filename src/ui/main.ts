@@ -37,6 +37,9 @@ import { buildOtf, fontFileName } from '../core/otf.ts';
 import { writeUfo } from '../core/ufo.ts';
 import { createPanel } from './panel.ts';
 import { createEditor } from './editor.ts';
+import { unzipFiles, zipFiles } from '../core/zip.ts';
+import { projectFromFiles, projectToFiles } from '../core/bundle.ts';
+import { type Api, browserKv, createLocalApi, memoryKv, readProjectFiles, serverApi, writeProjectFiles } from './store.ts';
 import { createLayers } from './layers.ts';
 import { createEditBar } from './editbar.ts';
 import { createStrip } from './strip.ts';
@@ -70,20 +73,46 @@ const state: State = {
 
 // ---------- small things remembered per browser, not part of the project ----------
 
+/**
+ * The web version (a build made with VITE_STORE=browser, as GitHub Pages serves it):
+ * no file server, the project kept in the browser.
+ */
+const WEB = import.meta.env.VITE_STORE === 'browser';
+// On <user>.github.io every site shares one storage, so the web version's keys carry its name.
+const KEY = WEB ? 'chart.' : '';
+
 function remember(key: string, value: string) {
   try {
-    localStorage.setItem(key, value);
+    localStorage.setItem(KEY + key, value);
   } catch {
     // storage blocked: the setting lasts until reload
   }
 }
 function recall(key: string): string | null {
   try {
-    return localStorage.getItem(key);
+    return localStorage.getItem(KEY + key);
   } catch {
     return null;
   }
 }
+
+// ---------- where the project is kept ----------
+// On a computer: a folder, through the file server. On the web: the browser's own
+// storage, behind the same routes (store.ts). Everything below calls `api` and does not
+// know which.
+
+/** Hand a file to the person as a download. */
+function downloadFile(name: string, body: ArrayBuffer | Uint8Array | string, type = 'application/octet-stream') {
+  const url = URL.createObjectURL(new Blob([body as BlobPart], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const kv = WEB ? (typeof indexedDB === 'undefined' ? memoryKv() : browserKv()) : null;
+const api: Api = kv
+  ? createLocalApi({ kv, current: () => recall('project'), setCurrent: (name) => remember('project', name), download: (name, body) => downloadFile(name, body) })
+  : serverApi;
 
 // ---------- status line ----------
 
@@ -251,7 +280,7 @@ referenceFile.addEventListener('change', async () => {
     const read = readReference(bytes);
     const path = referenceFileName(file.name);
     if (serverUp && !readOnly) {
-      const r = await fetch(`/api/files/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: bytes });
+      const r = await api(`/api/files/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: bytes });
       if (!r.ok) throw new Error('save');
     }
     reference = read;
@@ -269,7 +298,7 @@ async function loadReference() {
   referenceProblem = '';
   if (!aids.reference) return;
   try {
-    const r = await fetch(`/api/files/${aids.reference.file.split('/').map(encodeURIComponent).join('/')}`);
+    const r = await api(`/api/files/${aids.reference.file.split('/').map(encodeURIComponent).join('/')}`);
     if (!r.ok) throw new Error();
     reference = readReference(await r.arrayBuffer());
   } catch {
@@ -470,10 +499,10 @@ function listSnapshots() {
 async function loadSnapshots() {
   if (!serverUp) return;
   try {
-    const files = ((await (await fetch('/api/list/snapshots')).json()) as string[]).filter((f) => f.endsWith('.json'));
+    const files = ((await (await api('/api/list/snapshots')).json()) as string[]).filter((f) => f.endsWith('.json'));
     const out: { file: string; snap: Snapshot }[] = [];
     for (const file of files) {
-      const raw = await (await fetch(`/api/files/snapshots/${encodeURIComponent(file)}`)).json();
+      const raw = await (await api(`/api/files/snapshots/${encodeURIComponent(file)}`)).json();
       if (raw && typeof raw.name === 'string') out.push({ file, snap: { name: raw.name, savedAt: String(raw.savedAt ?? ''), project: migrateProject(raw.project) } });
     }
     snapshots = out;
@@ -495,7 +524,7 @@ $<HTMLButtonElement>('snapshot').addEventListener('click', async () => {
   setMessage(`Saved ${snap.name}. B flips to it and back.`);
   if (serverUp) {
     try {
-      await fetch(`/api/files/snapshots/${file}`, { method: 'PUT', body: JSON.stringify({ name: snap.name, savedAt: snap.savedAt, project: snap.project }, null, 2) + '\n' });
+      await api(`/api/files/snapshots/${file}`, { method: 'PUT', body: JSON.stringify({ name: snap.name, savedAt: snap.savedAt, project: snap.project }, null, 2) + '\n' });
     } catch {
       setMessage('Could not save the snapshot', true);
     }
@@ -638,7 +667,7 @@ const saveAsName = $<HTMLInputElement>('save-as-name');
 /** Fill the menu with the project folders, the open one chosen. */
 async function listProjects(current: string) {
   try {
-    const list = await (await fetch('/api/projects')).json();
+    const list = await (await api('/api/projects')).json();
     projectSelect.textContent = '';
     for (const p of list.projects as { name: string; family: string | null }[]) {
       const o = new Option(p.name, p.name);
@@ -647,6 +676,14 @@ async function listProjects(current: string) {
     }
     // A folder not saved yet is still the open one.
     if (![...projectSelect.options].some((o) => o.value === current)) projectSelect.add(new Option(current, current), 0);
+    if (WEB) {
+      // On the web a project moves in and out as a file.
+      const line = new Option('──────────', '');
+      line.disabled = true;
+      projectSelect.add(line);
+      projectSelect.add(new Option('Open a project file…', OPEN_FILE));
+      projectSelect.add(new Option('Download this project', DOWNLOAD_FILE));
+    }
     projectSelect.value = current;
   } catch {
     // no server: the menu stays empty
@@ -657,8 +694,10 @@ async function listProjects(current: string) {
 async function switchProject(route: 'open' | 'save-as', name: string): Promise<boolean> {
   if (flipped) unflip();
   await flushSaves();
+  // On the web a project nothing was changed in has no file yet: write it, so a copy has something to copy.
+  if (WEB && route === 'save-as' && !readOnly) await saveNow();
   try {
-    const r = await fetch(`/api/projects/${route}`, { method: 'POST', body: JSON.stringify({ name }) });
+    const r = await api(`/api/projects/${route}`, { method: 'POST', body: JSON.stringify({ name }) });
     if (!r.ok) {
       setMessage((await r.json()).error ?? `Could not ${route === 'open' ? 'open' : 'save as'} ${name}`, true);
       return false;
@@ -673,8 +712,48 @@ async function switchProject(route: 'open' | 'save-as', name: string): Promise<b
   return true;
 }
 
+// The web version: a project as a file (core/bundle.ts). A zip of the project folder, the
+// same on a computer and here, or a bare project.json.
+const OPEN_FILE = ':open-file', DOWNLOAD_FILE = ':download-file';
+const projectFile = $<HTMLInputElement>('project-file');
+
+async function downloadProject() {
+  if (!kv) return;
+  await flushSaves();
+  const name = state.projectName || 'untitled';
+  const files = await readProjectFiles(kv, name);
+  // A project not changed yet has nothing saved: its file is the project as it stands.
+  if (!files['project.json']) files['project.json'] = serializeProject(state.project);
+  downloadFile(`${name}.zip`, zipFiles(projectToFiles(name, files)), 'application/zip');
+  setMessage(`Downloaded ${name}.zip. On a computer, unzip it into the app's projects folder; here, open it from the project menu.`);
+}
+
+projectFile.addEventListener('change', async () => {
+  const file = projectFile.files?.[0];
+  projectFile.value = '';
+  if (!file || !kv) return;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const isJson = /\.json$/i.test(file.name);
+    const files = isJson ? projectFromFiles({ [file.name]: bytes }, file.name) : projectFromFiles(await unzipFiles(bytes));
+    await flushSaves();
+    const name = await writeProjectFiles(kv, file.name.replace(/\.(zip|json)$/i, '').replace(/\.chart$/i, ''), files);
+    remember('project', name);
+    location.reload();
+  } catch (e) {
+    setMessage(`Could not open ${file.name}: ${e instanceof Error ? e.message : 'it is not a project'}`, true);
+  }
+});
+
 projectSelect.addEventListener('change', () => {
   const name = projectSelect.value;
+  if (name === OPEN_FILE || name === DOWNLOAD_FILE) {
+    projectSelect.value = state.projectName;
+    projectSelect.blur();
+    if (name === OPEN_FILE) projectFile.click();
+    else void downloadProject();
+    return;
+  }
   void switchProject('open', name).then((ok) => {
     if (!ok) void listProjects(state.projectName);
   });
@@ -829,13 +908,13 @@ async function saveNow() {
   saving++;
   try {
     if (backup) {
-      const b = await fetch(`/api/files/${backup.file}`, { method: 'PUT', body: backup.text });
+      const b = await api(`/api/files/${backup.file}`, { method: 'PUT', body: backup.text });
       if (!b.ok) throw new Error();
       backup = null;
     }
-    const r = await fetch('/api/project', { method: 'PUT', body: serializeProject(history.present) });
+    const r = await api('/api/project', { method: 'PUT', body: serializeProject(history.present) });
     if (!r.ok) throw new Error();
-    const h = await fetch('/api/files/history.json', { method: 'PUT', body: serializeHistory(history) });
+    const h = await api('/api/files/history.json', { method: 'PUT', body: serializeHistory(history) });
     if (!h.ok) throw new Error();
     if (message.startsWith('Could not save')) setMessage('');
   } catch {
@@ -854,7 +933,7 @@ async function saveAidsNow() {
   if (!serverUp || readOnly) return;
   saving++;
   try {
-    const r = await fetch('/api/files/editor.json', { method: 'PUT', body: serializeAids(aids) });
+    const r = await api('/api/files/editor.json', { method: 'PUT', body: serializeAids(aids) });
     if (!r.ok) throw new Error();
   } catch {
     setMessage('Could not save editor.json', true);
@@ -891,9 +970,9 @@ document.addEventListener('visibilitychange', () => {
 
 async function loadProject() {
   try {
-    const status = await (await fetch('/api/status')).json();
+    const status = await (await api('/api/status')).json();
     serverUp = true;
-    const r = await fetch('/api/project');
+    const r = await api('/api/project');
     if (r.ok) {
       const text = await r.text();
       const read = readProject(text);
@@ -908,13 +987,13 @@ async function loadProject() {
         setMessage(read.notes.join(' '), true);
       }
       // The saved history picks up where it left off, as long as it ends on this project.
-      const h = await fetch('/api/files/history.json');
+      const h = await api('/api/files/history.json');
       const saved = h.ok ? parseHistory(await h.text()) : null;
       history = saved && serializeProject(saved.present) === serializeProject(project) ? saved : createHistory(project);
       show(history.present, false);
     }
     // Phase 10: the drawing aids, from their own file.
-    const a = await fetch('/api/files/editor.json');
+    const a = await api('/api/files/editor.json');
     if (a.ok) {
       aids = readAids(await a.text());
       redrawEditor();
@@ -923,7 +1002,13 @@ async function loadProject() {
     await loadSnapshots();
     state.projectName = status.project;
     await listProjects(status.project);
-    if (!status.fontmake.available) {
+    if (WEB) {
+      // No fontmake in a browser: these hand over what it would build from.
+      buildButton.title = 'Download the UFO of the master on screen as a zip. Building OTF and TTF from it with fontmake needs the app on a computer';
+      buildVariableButton.title = 'Download the designspace and the three masters\' UFOs as a zip. Building the variable font from them with fontmake needs the app on a computer';
+      void navigator.storage?.persist?.().catch(() => false); // ask the browser not to clear this site's storage
+      if (!message) setMessage('Web version: your work is saved in this browser. Download the project from the project menu to keep a copy.');
+    } else if (!status.fontmake.available) {
       buildButton.disabled = true;
       buildButton.title = 'fontmake not found: run npm run setup:fontmake';
     }
@@ -936,12 +1021,7 @@ async function loadProject() {
 
 // ---------- font output ----------
 
-function download(name: string, data: ArrayBuffer) {
-  const url = URL.createObjectURL(new Blob([data], { type: 'font/otf' }));
-  const a = Object.assign(document.createElement('a'), { href: url, download: name });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const download = (name: string, data: ArrayBuffer) => downloadFile(name, data, 'font/otf');
 
 /** Names for a static font of the master on screen: the Light and Bold are styles of the family. */
 const shownInfo = () => (state.master === 'regular' ? fontInfoOf(state.project) : { ...fontInfoOf(state.project), style: MASTER_LABEL[state.master] });
@@ -951,10 +1031,11 @@ $<HTMLButtonElement>('export-otf').addEventListener('click', async () => {
   const bytes = buildOtf(src, await getEngine());
   const name = fontFileName(src, 'otf');
   try {
-    const r = await fetch(`/api/files/exports/${name}`, { method: 'PUT', body: bytes });
+    const r = await api(`/api/files/exports/${name}`, { method: 'PUT', body: bytes });
     if (!r.ok) throw new Error();
     const problems = namingProblems(fontInfoOf(state.project));
-    setMessage(`Saved ${(await r.json()).path}${problems.length ? `. ${problems.join(' ')}` : ''}`, problems.length > 0);
+    const saved = await r.json();
+    setMessage(`${saved.downloaded ? 'Downloaded' : 'Saved'} ${saved.path}${problems.length ? `. ${problems.join(' ')}` : ''}`, problems.length > 0);
   } catch {
     download(name, bytes);
     setMessage(`Downloaded ${name}`);
@@ -978,15 +1059,24 @@ svgSelect.addEventListener('change', async () => {
     : what === 'text' ? { [textFileName(state.text)]: textSvg(state.shown, state.model, state.text, merge) }
     : allGlyphSvgs(state.model, merge);
   const names = Object.keys(files);
+  if (WEB && names.length > 1) {
+    // No folder to write to on the web: every glyph leaves as one zip.
+    const zip = `${postScriptNameOf(shownInfo())}-svg.zip`;
+    downloadFile(zip, zipFiles(files), 'application/zip');
+    setMessage(`Downloaded ${zip}: ${names.length} SVG files`);
+    return;
+  }
   try {
-    let where = '';
+    let where = '', downloaded = false;
     for (const name of names) {
-      const r = await fetch(`/api/files/${dir}/${encodeURIComponent(name)}`, { method: 'PUT', body: files[name] });
+      const r = await api(`/api/files/${dir}/${encodeURIComponent(name)}`, { method: 'PUT', body: files[name] });
       if (!r.ok) throw new Error();
-      where = (await r.json()).path;
+      const saved = await r.json();
+      where = saved.path;
+      downloaded = !!saved.downloaded;
     }
     const folder = where.replace(/[\\/][^\\/]*$/, '');
-    setMessage(names.length === 1 ? `Saved ${where}` : `Saved ${names.length} SVG files in ${folder}`);
+    setMessage(names.length === 1 ? `${downloaded ? 'Downloaded' : 'Saved'} ${where}` : `Saved ${names.length} SVG files in ${folder}`);
   } catch {
     // No file server: one file can still be handed over as a download.
     if (names.length === 1) {
@@ -1001,10 +1091,10 @@ svgSelect.addEventListener('change', async () => {
 const buildButton = $<HTMLButtonElement>('build-release');
 buildButton.addEventListener('click', async () => {
   buildButton.disabled = true;
-  setMessage('Building with fontmake…');
+  setMessage(WEB ? 'Writing the UFO…' : 'Building with fontmake…');
   try {
     const src = toFontSource(state.model, shownInfo(), state.shown);
-    const r = await fetch('/api/build', { method: 'POST', body: JSON.stringify({ name: postScriptName(src), ufo: writeUfo(src) }) });
+    const r = await api('/api/build', { method: 'POST', body: JSON.stringify({ name: postScriptName(src), ufo: writeUfo(src) }) });
     const body = await r.json();
     if (body.ok) {
       const built = (body.outputs as string[]).filter((p) => p.includes(postScriptName(src)));
@@ -1012,7 +1102,7 @@ buildButton.addEventListener('click', async () => {
       const checked = body.checks ? (failed.length ? `. Checks failed: ${failed.map((c) => `${c.path.split(/[\\/]/).pop()}: ${c.problems.join('; ')}`).join(' · ')}` : '. Install checks passed') : '';
       setMessage(`Built ${built.map((p) => p.split(/[\\/]/).pop()).join(', ')} in ${built[0]?.replace(/[\\/][^\\/]*$/, '')}, from the UFO beside it in exports${checked}`, failed.length > 0);
     }
-    else setMessage(body.error ?? body.log ?? 'Build failed', true);
+    else setMessage(body.error ?? body.log ?? 'Build failed', !body.downloaded);
   } catch {
     setMessage('File server not running. Start the app with npm run dev.', true);
   } finally {
@@ -1024,16 +1114,16 @@ buildButton.addEventListener('click', async () => {
 const buildVariableButton = $<HTMLButtonElement>('build-variable');
 buildVariableButton.addEventListener('click', async () => {
   buildVariableButton.disabled = true;
-  setMessage('Building the variable font with fontmake…');
+  setMessage(WEB ? 'Writing the designspace and its UFOs…' : 'Building the variable font with fontmake…');
   try {
     const { files, designspace, base } = writeDesignspace(state.project);
-    const r = await fetch('/api/build-variable', { method: 'POST', body: JSON.stringify({ name: base, designspace, files }) });
+    const r = await api('/api/build-variable', { method: 'POST', body: JSON.stringify({ name: base, designspace, files }) });
     const body = await r.json();
     if (body.ok) {
       const failed = ((body.checks ?? []) as { path: string; ok: boolean; problems: string[] }[]).filter((c) => !c.ok);
       const checked = body.checks ? (failed.length ? `. Checks failed: ${failed.map((c) => c.problems.join('; ')).join(' · ')}` : '. Install checks passed') : '';
       setMessage(`Variable font built: ${(body.outputs as string[]).map((p) => p.split(/[\\/]/).pop()).join(', ')} in exports/release, Light to Bold, from ${designspace} in exports${checked}`, failed.length > 0);
-    } else setMessage(body.error ?? body.log ?? 'Variable build failed', true);
+    } else setMessage(body.error ?? body.log ?? 'Variable build failed', !body.downloaded);
   } catch {
     setMessage('File server not running. Start the app with npm run dev.', true);
   } finally {

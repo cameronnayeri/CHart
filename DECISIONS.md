@@ -1146,3 +1146,51 @@ Three small things Cameron asked for once the editor was in.
 ### GitHub
 
 The repository is at https://github.com/cameronnayeri/CHart, on `main`. It is public. `projects/` is not tracked, so no font is in it. The Mac folder has the same commits and no remote yet.
+
+## The web version (7 Dec 2026)
+
+Cameron asked whether the app could launch through GitHub Pages, then asked for it: "I want to use this on web". Pages serves files and runs nothing, and the app had three parts: the interface, which runs in the browser; the file server, which reads and writes the project folder; and fontmake, which is Python. So the web version is the interface with the file server's work done in the browser.
+
+**Address:** https://cameronnayeri.github.io/CHart/ once Pages is on (Settings, Pages, Source: GitHub Actions). `.github/workflows/pages.yml` builds and publishes on every push to `main`.
+
+### Done-when results
+
+| Check | Result |
+| --- | --- |
+| Work is saved in the browser and is there after a reload | Yes: the project, its undo history, snapshots, the sketch, locked layers and the reference font (`tests/app-web.test.ts`) |
+| Projects can be copied and switched | Yes. Save as and the project menu work as on a computer |
+| Every export arrives | Yes, as downloads: the OTF, one SVG, every glyph as one zip, the UFO as a zip, the designspace with its three UFOs as a zip |
+| A project moves between browsers and the computer | Yes. Download this project gives one zip of the project folder; Open a project file takes that zip, a project folder zipped in Finder (compressed, inside any folder, with `.DS_Store` and `__MACOSX`), or a bare `project.json` |
+| The built site works from a sub-path | Yes. The test builds it, serves it at `/CHart/` and nowhere else, loads it, saves, reloads and exports a font, with no failed request |
+| Nothing asks a server | Yes. The test counts requests to `/api/`: none |
+| The app on a computer is unchanged | Yes. No test from phases 1 to 10 changed |
+
+### One switch, one seam
+
+- **The switch** is the build: `npm run build:web` sets `VITE_STORE=browser`. `npm run dev` and `npm run build` are the app on a computer, exactly as before. The app does not guess: a local app whose file server is down still says so and saves nothing, as it always has.
+- **The seam** is one function. Every call the app made to the file server now goes through `api(path, init)`. On a computer it is `fetch`. On the web it is `createLocalApi` in `src/ui/store.ts`, which answers the same routes with the same replies and status codes from the browser's IndexedDB. The rest of the app does not know which it has, so there is one app and not two.
+- The store is written against a small key and value interface, so `tests/web-store.test.ts` runs every route in Node on a store in memory.
+
+### What is different on the web
+
+- **Exports are downloads.** A browser has no folder to write to. The store hands over anything written to `exports/` and keeps none of it.
+- **Every glyph as SVG** is one zip, not 233 downloads.
+- **Release and Variable** cannot run fontmake. They download what fontmake would build from: the UFO, or the designspace and the three masters' UFOs, as a zip. The buttons' tooltips and the status line say that building OTF and TTF from them needs the app on a computer. Export OTF works as before: it never used fontmake.
+- **The project menu** gains two entries under a line: Open a project file and Download this project. The header has no room for buttons (see SVG export above).
+- **A project that comes in never replaces one that is there.** It takes the file's name, with a number added if the name is taken.
+- **Storage keys carry the app's name** (`chart.`), and the database is called `chart`: every site at `cameronnayeri.github.io` shares one browser storage.
+- On opening, the status line says the work is saved in this browser and where to download a copy. The app asks the browser to keep its storage (`navigator.storage.persist`).
+
+### Zip, without a library
+
+`src/core/zip.ts` writes zips stored (no compression: the files are small, and a stored zip needs only a checksum) and reads them stored or compressed, with the browser's own `DecompressionStream`. No dependency was added. A test opens its zips with Python's `zipfile`, and opens a compressed zip Python made.
+
+### What the web version does not do
+
+- Build OTF, TTF and variable fonts with fontmake, or run the install checks on them.
+- Share work between browsers or machines by itself. What is saved on the web is in that browser on that machine. Clearing the site's data removes it. The project zip is the way across, and the backup.
+- Open the project folders on the Mac. The two are separate until a project is moved with its zip.
+
+### Tests
+
+New: `tests/web-store.test.ts` (15 tests: zips, a project as one file, every route of the store) and `tests/app-web.test.ts` (8 tests: the web version on screen, and the built site from a sub-path). None changed.
