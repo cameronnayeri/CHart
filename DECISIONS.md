@@ -829,3 +829,7 @@ A full rebuild of all 62 glyphs takes 9.9 ms. Every pair of lowercase letters, c
 - **B D P R**: how long the straight strokes are before the curve starts.
 - **Still not settled**: the figures 1, 2, 4 and 7, and the double-storey a's top, which uses the new hook and is plainer than it should be.
 - **Your two ideas** (drawing the defaults yourself, or starting from an existing open font) are both open: see the reply in the session.
+
+### Fix: scrubbing a value with one letter selected (reported after the review)
+
+With Edit set to one letter (Edit: m only), dragging a parameter's name moved it one step and stopped. The first step stored a new letter offset, which adds a row to the Letter group, so the panel rebuilt every row, and the row under the pointer was removed mid-drag. Typing in that scope lost the cursor after the first character for the same reason. Now the panel does not rebuild while a value is being scrubbed (it rebuilds when the drag ends), and when it rebuilds while a value is typed, the cursor goes back into the same field where it was. `tests/app-letters.test.ts` drags and types in letter scope; on the old panel the drag reached 85 instead of 104.

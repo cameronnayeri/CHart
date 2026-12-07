@@ -169,6 +169,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     label.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       scrub = { x: e.clientX, from: row.value, moved: false };
+      scrubbing = true;
       label.setPointerCapture(e.pointerId);
       actions.begin();
       e.preventDefault();
@@ -183,9 +184,11 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
       input.value = format(def, v);
     });
     const end = (e: PointerEvent) => {
+      scrubbing = false;
       if (scrub && !scrub.moved) input.focus(); // a plain click on the name goes to the field
       if (scrub) actions.end();
       scrub = null;
+      later();
       if (label.hasPointerCapture(e.pointerId)) label.releasePointerCapture(e.pointerId);
     };
     label.addEventListener('pointerup', end);
@@ -295,6 +298,17 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
   const fontField = (key: FontInfoKey, label: string, title: string) =>
     makeTextRow(`font-${key}`, label, title, (st) => st.project.font?.[key] ?? '', (v) => actions.setFontInfo(key, v), FONT_INFO_DEFAULTS[key]);
 
+  // The first step of an edit in letter scope stores a new offset, which adds a row to the
+  // Letter group, and the rows are rebuilt. While a value is being scrubbed the rebuild
+  // waits until the drag ends: rebuilding would remove the row under the pointer and end
+  // the drag after one step. While a value is typed, the rows are rebuilt and the cursor
+  // is put back in the same field, where it was.
+  let scrubbing = false;
+  let last: State | null = null;
+  const later = () => setTimeout(() => {
+    if (last && !scrubbing) refresh(last);
+  }, 0);
+
   /** Rebuild the rows when the selected letter or the Show setting changed. */
   const build = (state: State) => {
     const letter = state.model.byName[state.selected];
@@ -307,7 +321,17 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
     const filter = state.filter.trim().toLowerCase();
     const key = `${state.selected}|${state.showAll}|${state.scope}|${partTypes.join()}|${own('left')}|${own('right')}|${offsets.map((d) => d.id).join()}|${edits}|${recipe}|${filter}`;
     if (key === built) return;
+    if (scrubbing && rows.length) return;
     built = key;
+    const active = document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement) ? document.activeElement : null;
+    const typing = active ? { id: active.id, value: active.value, from: active.selectionStart, to: active.selectionEnd } : null;
+    if (typing) queueMicrotask(() => {
+      const el = document.getElementById(typing.id);
+      if (!(el instanceof HTMLInputElement) || el === document.activeElement) return;
+      el.value = typing.value;
+      el.focus();
+      el.setSelectionRange(typing.from, typing.to);
+    });
     const scroll = root.scrollTop;
     root.textContent = '';
     rows = [];
@@ -437,6 +461,7 @@ export function createPanel(root: HTMLElement, actions: PanelActions) {
 
   /** Bring every row up to date with the project. The field being typed in is left alone. */
   const refresh = (state: State) => {
+    last = state;
     build(state);
     for (const t of textRows) if (document.activeElement !== t.input) t.input.value = t.read(state);
     if (namesAbout) {

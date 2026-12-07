@@ -109,6 +109,40 @@ describe.skipIf(!pw)('letters, offsets and marks in a browser', () => {
     await page.click('[data-letter="n"]');
   });
 
+  // Review after phase 7: with one letter selected and Edit set to that letter, a drag on
+  // a parameter's name moved it one step and stopped. The first step stored a new letter
+  // offset, the panel rebuilt its rows, and the row under the pointer went with them.
+  it('scrubs and types a value in letter scope as far as the drag goes', async () => {
+    await page.click('[data-letter="m"]');
+    await page.click('#scope');
+    expect(await page.textContent('#scope')).toBe('Edit: m only');
+    const scrub = async (id: string, px: number) => {
+      const label = page.locator(`.row[data-id="${id}"] label`);
+      await label.scrollIntoViewIfNeeded();
+      const box = (await label.boundingBox())!;
+      const x = box.x + 8, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (let i = 1; i <= 20; i++) await page.mouse.move(x + (px * i) / 20, y);
+      await page.mouse.up();
+    };
+    const stem = Number(await field('weight.stem').inputValue());
+    await scrub('weight.stem', 60); // 3 px a step
+    expect(Number(await field('weight.stem').inputValue())).toBe(stem + 20);
+    expect((await project()).letters.m.offsets['weight.stem']).toBe(20);
+    // Typing one character at a time keeps the cursor in the field while the offset row appears.
+    await page.click('.row[data-id="weight.stem"] .reset');
+    await field('weight.stem').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('97');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('p-weight.stem');
+    expect((await project()).letters.m.offsets['weight.stem']).toBe(97 - stem);
+    await page.click('.row[data-id="weight.stem"] .reset');
+    expect((await project()).letters).toEqual({});
+    await page.click('#scope');
+    await page.click('[data-letter="n"]');
+  });
+
   it('stacks related letters on the selected one with O', async () => {
     const plain = await page.evaluate(() => (document.getElementById('editor') as HTMLCanvasElement).toDataURL());
     await page.locator('#editor').hover();
